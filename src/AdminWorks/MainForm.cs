@@ -424,7 +424,8 @@ namespace AdminWorks
 
             (_statCpu, _meterCpu) = CreateStatWidget(telemetryBar, Icons.Cpu, "CPU LOAD");
             (_statRam, _meterRam) = CreateStatWidget(telemetryBar, Icons.Ram, "MEMORY USED");
-            (_statDisk, _meterDisk) = CreateStatWidget(telemetryBar, Icons.Disk, "SYSTEM DRIVE (C:)");
+            string sysDriveLabel = SystemHelpers.GetSystemDriveRoot().TrimEnd('\\');
+            (_statDisk, _meterDisk) = CreateStatWidget(telemetryBar, Icons.Disk, $"SYSTEM DRIVE ({sysDriveLabel})");
             (_statUp, _) = CreateStatWidget(telemetryBar, Icons.Uptime, "SYSTEM UPTIME");
 
             _viewContainer = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Bg };
@@ -938,6 +939,42 @@ namespace AdminWorks
             }
         }
 
+        private static void SetButtonState(Win11Button btn, string text, Color backColor, Color foreColor, bool enabled = true)
+        {
+            if (btn == null || btn.IsDisposed) return;
+            btn.Enabled = enabled;
+            btn.Text = text;
+            btn.NormalBackColor = backColor;
+            btn.ForeColor = foreColor;
+        }
+
+        private void UpdateSidebarAppearance(string activeTabId, Dictionary<string, int> matchCounts = null)
+        {
+            bool searching = matchCounts != null;
+            foreach (var kv in _sidebarItems)
+            {
+                bool active = kv.Key == activeTabId;
+                int count = searching ? matchCounts[kv.Key] : _tabs.First(t => t.Id == kv.Key).Cards.Count;
+
+                kv.Value.Panel.BackColor = active ? Theme.SidebarActive : Theme.Sidebar;
+                kv.Value.Indicator.Visible = active;
+                kv.Value.Badge.Text = count.ToString();
+
+                if (searching)
+                {
+                    kv.Value.Badge.ForeColor = count > 0 ? Theme.AccentGlow : Theme.TextSubtle;
+                    kv.Value.Icon.ForeColor = count > 0 ? Theme.AccentGlow : Theme.TextSubtle;
+                    kv.Value.Text.ForeColor = count > 0 ? Color.White : Theme.TextSubtle;
+                }
+                else
+                {
+                    kv.Value.Badge.ForeColor = Theme.TextSubtle;
+                    kv.Value.Icon.ForeColor = active ? Theme.AccentGlow : Theme.TextMuted;
+                    kv.Value.Text.ForeColor = active ? Color.White : Theme.TextMuted;
+                }
+            }
+        }
+
         private void ExportProfile(Win11Button btn)
         {
             try
@@ -951,19 +988,15 @@ namespace AdminWorks
                     try { state = entry.Def.CheckState(); } catch { }
                     data[entry.Def.Title] = state;
                 }
-                string json = new JavaScriptSerializer().Serialize(data);
+                string json = SystemHelpers.FormatJsonIndented(new JavaScriptSerializer().Serialize(data));
                 File.WriteAllText(path, json, Encoding.UTF8);
                 WriteLog($"Tweak profile successfully exported to: {path}", LogLevel.Success);
-                btn.Text = "DONE";
-                btn.NormalBackColor = Theme.Success;
-                btn.ForeColor = Color.White;
+                SetButtonState(btn, "DONE", Theme.Success, Color.White);
             }
             catch (Exception ex)
             {
                 WriteLog($"Profile export failed: {ex.Message}", LogLevel.Error);
-                btn.Text = "ERROR";
-                btn.NormalBackColor = Theme.Danger;
-                btn.ForeColor = Color.White;
+                SetButtonState(btn, "ERROR", Theme.Danger, Color.White);
             }
         }
 
@@ -977,19 +1010,23 @@ namespace AdminWorks
                         "Operation in Progress", MessageBoxButtons.OK, MessageBoxIcon.Information);
                     return;
                 }
-                ExpandConsole();
-                string desk = SystemHelpers.GetDesktopPath();
-                var file = new DirectoryInfo(desk)
-                    .GetFiles("AdminWorks_Profile_*.json")
-                    .OrderByDescending(f => f.LastWriteTimeUtc)
-                    .FirstOrDefault();
-                if (file == null)
+
+                string selectedPath;
+                using (var dlg = new OpenFileDialog
                 {
-                    WriteLog("No AdminWorks_Profile_*.json found on Desktop.", LogLevel.Warning);
-                    return;
+                    Title = "Select AdminWorks Tweak Profile",
+                    Filter = "AdminWorks Profile (*.json)|*.json|All Files (*.*)|*.*",
+                    InitialDirectory = SystemHelpers.GetDesktopPath(),
+                    CheckFileExists = true
+                })
+                {
+                    if (dlg.ShowDialog(this) != DialogResult.OK) return;
+                    selectedPath = dlg.FileName;
                 }
-                WriteLog($"Importing latest profile: {file.Name}...", LogLevel.Exec);
-                var data = new JavaScriptSerializer().Deserialize<Dictionary<string, bool>>(File.ReadAllText(file.FullName));
+
+                ExpandConsole();
+                WriteLog($"Importing profile: {Path.GetFileName(selectedPath)}...", LogLevel.Exec);
+                var data = new JavaScriptSerializer().Deserialize<Dictionary<string, bool>>(File.ReadAllText(selectedPath));
                 var queue = new Queue<(CardEntry entry, bool desired)>();
                 foreach (var kv in data)
                 {
@@ -1000,24 +1037,16 @@ namespace AdminWorks
                 if (queue.Count == 0)
                 {
                     WriteLog("All toggles already match profile state.", LogLevel.Success);
-                    btn.Text = "DONE";
-                    btn.NormalBackColor = Theme.Success;
-                    btn.ForeColor = Color.White;
+                    SetButtonState(btn, "DONE", Theme.Success, Color.White);
                     return;
                 }
-                btn.Enabled = false;
-                btn.Text = "RUNNING...";
-                btn.NormalBackColor = Theme.Warning;
-                btn.ForeColor = Color.Black;
+                SetButtonState(btn, "RUNNING...", Theme.Warning, Color.Black, enabled: false);
                 RunImportQueue(queue, btn);
             }
             catch (Exception ex)
             {
                 WriteLog($"Profile import failed: {ex.Message}", LogLevel.Error);
-                btn.Enabled = true;
-                btn.Text = "ERROR";
-                btn.NormalBackColor = Theme.Danger;
-                btn.ForeColor = Color.White;
+                SetButtonState(btn, "ERROR", Theme.Danger, Color.White);
             }
         }
 
@@ -1026,13 +1055,7 @@ namespace AdminWorks
             if (queue.Count == 0)
             {
                 WriteLog("Profile import complete.", LogLevel.Success);
-                if (!btn.IsDisposed)
-                {
-                    btn.Enabled = true;
-                    btn.Text = "DONE";
-                    btn.NormalBackColor = Theme.Success;
-                    btn.ForeColor = Color.White;
-                }
+                SetButtonState(btn, "DONE", Theme.Success, Color.White);
                 return;
             }
 
@@ -1047,13 +1070,8 @@ namespace AdminWorks
                 }
                 RunImportQueue(queue, btn);
             });
-            if (!started && !btn.IsDisposed)
-            {
-                btn.Enabled = true;
-                btn.Text = "APPLY";
-                btn.NormalBackColor = Theme.SidebarActive;
-                btn.ForeColor = Color.White;
-            }
+            if (!started)
+                SetButtonState(btn, "APPLY", Theme.SidebarActive, Color.White);
         }
 
         private void SelectTab(string tabId)
@@ -1066,14 +1084,7 @@ namespace AdminWorks
             }
             foreach (var kv in _categoryPanels) kv.Value.Visible = kv.Key == tabId;
             foreach (var entry in _allCards) entry.Panel.Visible = true;
-            foreach (var kv in _sidebarItems)
-            {
-                bool active = kv.Key == tabId;
-                kv.Value.Panel.BackColor = active ? Theme.SidebarActive : Theme.Sidebar;
-                kv.Value.Indicator.Visible = active;
-                kv.Value.Icon.ForeColor = active ? Theme.AccentGlow : Theme.TextMuted;
-                kv.Value.Text.ForeColor = active ? Color.White : Theme.TextMuted;
-            }
+            UpdateSidebarAppearance(tabId);
             UpdateResponsiveLayout();
         }
 
@@ -1095,17 +1106,7 @@ namespace AdminWorks
                 foreach (var entry in _allCards) entry.Panel.Visible = true;
                 foreach (var kv in _categoryPanels) kv.Value.Visible = kv.Key == _currentTabId;
                 _searchCountLbl.Visible = false;
-                foreach (var kv in _sidebarItems)
-                {
-                    int total = _tabs.First(t => t.Id == kv.Key).Cards.Count;
-                    kv.Value.Badge.Text = total.ToString();
-                    kv.Value.Badge.ForeColor = Theme.TextSubtle;
-                    bool active = kv.Key == _currentTabId;
-                    kv.Value.Panel.BackColor = active ? Theme.SidebarActive : Theme.Sidebar;
-                    kv.Value.Indicator.Visible = active;
-                    kv.Value.Icon.ForeColor = active ? Theme.AccentGlow : Theme.TextMuted;
-                    kv.Value.Text.ForeColor = active ? Color.White : Theme.TextMuted;
-                }
+                UpdateSidebarAppearance(_currentTabId);
                 UpdateResponsiveLayout();
                 return;
             }
@@ -1138,21 +1139,9 @@ namespace AdminWorks
             }
 
             foreach (var kv in _categoryPanels) kv.Value.Visible = kv.Key == targetTab;
-            int totalMatched = counts.Values.Sum();
-            _searchCountLbl.Text = $"{totalMatched} found";
+            _searchCountLbl.Text = $"{counts.Values.Sum()} found";
             _searchCountLbl.Visible = true;
-
-            foreach (var kv in _sidebarItems)
-            {
-                int n = counts[kv.Key];
-                kv.Value.Badge.Text = n.ToString();
-                kv.Value.Badge.ForeColor = n > 0 ? Theme.AccentGlow : Theme.TextSubtle;
-                kv.Value.Icon.ForeColor = n > 0 ? Theme.AccentGlow : Theme.TextSubtle;
-                kv.Value.Text.ForeColor = n > 0 ? Color.White : Theme.TextSubtle;
-                bool active = kv.Key == targetTab;
-                kv.Value.Panel.BackColor = active ? Theme.SidebarActive : Theme.Sidebar;
-                kv.Value.Indicator.Visible = active;
-            }
+            UpdateSidebarAppearance(targetTab, counts);
             UpdateResponsiveLayout();
         }
 
@@ -1270,7 +1259,7 @@ namespace AdminWorks
                     _meterRam.FillColor = pct > 90 ? Theme.Danger : pct > 75 ? Theme.Warning : Theme.AccentGlow;
                 }
 
-                var drive = new DriveInfo("C");
+                var drive = new DriveInfo(SystemHelpers.GetSystemDriveRoot());
                 if (drive.IsReady && drive.TotalSize > 0)
                 {
                     double freeGb = drive.AvailableFreeSpace / (1024d * 1024 * 1024);
@@ -1304,8 +1293,12 @@ namespace AdminWorks
                 if (string.IsNullOrEmpty(latestTag)) return;
 
                 string cleanLatest = Regex.Replace(Regex.Replace(latestTag, @"^[^\d]*", ""), @"[^\d\.]", "");
-                string cleanCur = Regex.Replace(Regex.Replace(Program.AppVersion, @"^[^\d]*", ""), @"[^\d\.]", "");
-                if (!Version.TryParse(cleanLatest, out var vLatest) || !Version.TryParse(cleanCur, out var vCur)) return;
+                if (!Version.TryParse(cleanLatest, out var vLatest)) return;
+
+                var asmVer = Assembly.GetExecutingAssembly().GetName().Version;
+                Version vCur = (asmVer != null && asmVer.Revision > 0)
+                    ? new Version(asmVer.Major, asmVer.Minor, asmVer.Revision)
+                    : Version.Parse(Program.AppVersion);
 
                 bool hasNewer = vCur.Build < 0
                     ? new Version(vLatest.Major, vLatest.Minor) > new Version(vCur.Major, vCur.Minor)

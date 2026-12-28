@@ -43,6 +43,17 @@ namespace AdminWorks
             return client;
         }
 
+        public static string GetSystemDriveRoot()
+        {
+            string root = Path.GetPathRoot(Environment.SystemDirectory);
+            return !string.IsNullOrEmpty(root) ? root : "C:\\";
+        }
+
+        public static string EscapeDoubleQuotedArg(string value)
+        {
+            return (value ?? string.Empty).Replace("\"", "\\\"");
+        }
+
         public static string GetDesktopPath()
         {
             string desk = Environment.GetFolderPath(Environment.SpecialFolder.Desktop);
@@ -119,8 +130,9 @@ namespace AdminWorks
             catch { }
         }
 
-        public static int RunProcess(string fileName, string arguments, Action<string> onLine = null)
+        public static int RunProcess(string fileName, string arguments, Action<string> onLine = null, Encoding outputEncoding = null)
         {
+            var enc = outputEncoding ?? Encoding.UTF8;
             var psi = new ProcessStartInfo
             {
                 FileName = fileName,
@@ -129,8 +141,8 @@ namespace AdminWorks
                 CreateNoWindow = true,
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
-                StandardOutputEncoding = Encoding.UTF8,
-                StandardErrorEncoding = Encoding.UTF8
+                StandardOutputEncoding = enc,
+                StandardErrorEncoding = enc
             };
 
             using (var proc = new Process { StartInfo = psi })
@@ -157,19 +169,19 @@ namespace AdminWorks
             }
         }
 
-        public static string RunProcessCapture(string fileName, string arguments)
+        public static string RunProcessCapture(string fileName, string arguments, Encoding outputEncoding = null)
         {
             var sb = new StringBuilder();
             RunProcess(fileName, arguments, line =>
             {
                 lock (sb) sb.AppendLine(line);
-            });
+            }, outputEncoding);
             return sb.ToString();
         }
 
         public static int RunPowerShell(string command, Action<string> onLine = null)
         {
-            string escaped = command.Replace("\"", "\\\"");
+            string escaped = EscapeDoubleQuotedArg(command);
             return RunProcess("powershell.exe", $"-NoProfile -NonInteractive -Command \"{escaped}\"", onLine);
         }
 
@@ -340,9 +352,16 @@ namespace AdminWorks
                     return false;
                 }
 
-                using (var cert = X509Certificate.CreateFromSignedFile(filePath))
+                using (var baseCert = X509Certificate.CreateFromSignedFile(filePath))
+                using (var cert = new X509Certificate2(baseCert))
                 {
                     detail = cert.Subject;
+                    DateTime now = DateTime.UtcNow;
+                    if (now < cert.NotBefore.ToUniversalTime() || now > cert.NotAfter.ToUniversalTime())
+                    {
+                        detail = $"Certificate expired or not yet valid ({cert.Subject})";
+                        return false;
+                    }
                     return cert.Subject.IndexOf("Microsoft Corporation", StringComparison.OrdinalIgnoreCase) >= 0;
                 }
             }
@@ -355,6 +374,69 @@ namespace AdminWorks
             {
                 Marshal.FreeHGlobal(pFileInfo);
             }
+        }
+
+        public static string FormatJsonIndented(string json)
+        {
+            if (string.IsNullOrEmpty(json)) return string.Empty;
+            var sb = new StringBuilder(json.Length * 2);
+            bool inQuotes = false;
+            bool escaped = false;
+            int indent = 0;
+
+            foreach (char ch in json)
+            {
+                if (escaped)
+                {
+                    sb.Append(ch);
+                    escaped = false;
+                    continue;
+                }
+                if (ch == '\\' && inQuotes)
+                {
+                    sb.Append(ch);
+                    escaped = true;
+                    continue;
+                }
+                if (ch == '"')
+                {
+                    inQuotes = !inQuotes;
+                    sb.Append(ch);
+                    continue;
+                }
+                if (inQuotes)
+                {
+                    sb.Append(ch);
+                    continue;
+                }
+
+                switch (ch)
+                {
+                    case '{':
+                    case '[':
+                        sb.Append(ch).AppendLine();
+                        indent++;
+                        sb.Append(' ', indent * 2);
+                        break;
+                    case '}':
+                    case ']':
+                        sb.AppendLine();
+                        indent = Math.Max(0, indent - 1);
+                        sb.Append(' ', indent * 2).Append(ch);
+                        break;
+                    case ',':
+                        sb.Append(ch).AppendLine();
+                        sb.Append(' ', indent * 2);
+                        break;
+                    case ':':
+                        sb.Append(": ");
+                        break;
+                    default:
+                        if (!char.IsWhiteSpace(ch)) sb.Append(ch);
+                        break;
+                }
+            }
+            return sb.ToString();
         }
     }
 }

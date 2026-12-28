@@ -7,8 +7,8 @@ using System.Linq;
 using System.Management;
 using System.Net;
 using System.Net.NetworkInformation;
+using System.Text;
 using System.Text.RegularExpressions;
-using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 using Microsoft.Win32;
 
@@ -119,7 +119,7 @@ namespace AdminWorks
                     ctx.Log("Beginning DISM /Online /Cleanup-Image /RestoreHealth...", LogLevel.Warning);
                     int dismCode = SystemHelpers.RunProcess("DISM.exe", "/Online /Cleanup-Image /RestoreHealth", l => ctx.Log(l, LogLevel.Info));
                     ctx.Log("Running System File Checker (sfc /scannow)...", LogLevel.Warning);
-                    int sfcCode = SystemHelpers.RunProcess("sfc.exe", "/scannow", l => ctx.Log(l, LogLevel.Info));
+                    int sfcCode = SystemHelpers.RunProcess("sfc.exe", "/scannow", l => ctx.Log(l, LogLevel.Info), Encoding.Unicode);
                     ctx.Log($"System file integrity check complete (DISM exit: {dismCode}, SFC exit: {sfcCode}).",
                         dismCode == 0 && sfcCode == 0 ? LogLevel.Success : LogLevel.Warning);
                 }),
@@ -200,20 +200,21 @@ namespace AdminWorks
                 }),
 
                 CardDef.Action(Icons.Admin, "Purge Windows Event Logs", "Log Cleaner",
-                    "Clears all Application, System, Security, and Setup event logs to free space.", ctx =>
+                    "Clears Application, System, and Setup event logs to free space (preserves Security audit log).", ctx =>
                 {
                     if (!ctx.Confirm(
-                        "Are you sure you want to clear all Windows Event Logs (Application, System, Security, etc.)? This action is irreversible.",
+                        "Are you sure you want to clear Windows Event Logs (Application, System, Setup, etc.)?\n\nThe Security audit log will be preserved. This action is irreversible.",
                         "Confirm Event Log Purge"))
                     {
                         ctx.Log("Event Log purge cancelled by user.", LogLevel.Info);
                         return;
                     }
-                    ctx.Log("Purging Windows Event Logs...", LogLevel.Exec);
+                    ctx.Log("Purging Windows Event Logs (preserving Security)...", LogLevel.Exec);
                     int cleared = 0;
                     var session = EventLogSession.GlobalSession;
                     foreach (string logName in session.GetLogNames())
                     {
+                        if (string.Equals(logName, "Security", StringComparison.OrdinalIgnoreCase)) continue;
                         try
                         {
                             var info = session.GetLogInformation(logName, PathType.LogName);
@@ -226,7 +227,7 @@ namespace AdminWorks
                         }
                         catch { }
                     }
-                    ctx.Log($"Windows Event Logs purge completed ({cleared} logs cleared).", LogLevel.Success);
+                    ctx.Log($"Windows Event Logs purge completed ({cleared} logs cleared; Security log preserved).", LogLevel.Success);
                 }),
 
                 CardDef.Action(Icons.Disk, "Empty All Recycle Bins", "Disk Reclaim",
@@ -315,8 +316,7 @@ namespace AdminWorks
                     () =>
                     {
                         bool regDisabled = SystemHelpers.RegDwordEquals(RegistryHive.LocalMachine, @"SYSTEM\CurrentControlSet\Control\Power", "HibernateEnabled", 0);
-                        string sysDrive = Environment.GetEnvironmentVariable("SystemDrive") ?? "C:";
-                        return regDisabled || !File.Exists(Path.Combine(sysDrive + "\\", "hiberfil.sys"));
+                        return regDisabled || !File.Exists(Path.Combine(SystemHelpers.GetSystemDriveRoot(), "hiberfil.sys"));
                     },
                     ctx =>
                     {
@@ -473,7 +473,8 @@ namespace AdminWorks
                     }
                     foreach (string prof in profiles)
                     {
-                        string details = SystemHelpers.RunProcessCapture("netsh.exe", $"wlan show profile name=\"{prof}\"");
+                        string safeProf = SystemHelpers.EscapeDoubleQuotedArg(prof);
+                        string details = SystemHelpers.RunProcessCapture("netsh.exe", $"wlan show profile name=\"{safeProf}\"");
                         string auth = ExtractField(details, "Authentication");
                         string cipher = ExtractField(details, "Cipher");
                         ctx.Log($"SSID: '{prof}' | Auth: {auth} | Cipher: {cipher}", LogLevel.Success);
@@ -544,13 +545,17 @@ namespace AdminWorks
                     ctx =>
                     {
                         SystemHelpers.SetRegValue(RegistryHive.LocalMachine, @"SYSTEM\CurrentControlSet\Control\Terminal Server", "fDenyTSConnections", 0, RegistryValueKind.DWord);
-                        SystemHelpers.RunProcess("netsh.exe", "advfirewall firewall set rule group=\"remote desktop\" new enable=Yes");
+                        int code = SystemHelpers.RunPowerShell("Enable-NetFirewallRule -Name 'RemoteDesktop*' -ErrorAction Stop");
+                        if (code != 0)
+                            SystemHelpers.RunProcess("netsh.exe", "advfirewall firewall set rule group=\"remote desktop\" new enable=Yes");
                         ctx.Log("Remote Desktop (RDP) enabled and firewall opened.", LogLevel.Success);
                     },
                     ctx =>
                     {
                         SystemHelpers.SetRegValue(RegistryHive.LocalMachine, @"SYSTEM\CurrentControlSet\Control\Terminal Server", "fDenyTSConnections", 1, RegistryValueKind.DWord);
-                        SystemHelpers.RunProcess("netsh.exe", "advfirewall firewall set rule group=\"remote desktop\" new enable=No");
+                        int code = SystemHelpers.RunPowerShell("Disable-NetFirewallRule -Name 'RemoteDesktop*' -ErrorAction Stop");
+                        if (code != 0)
+                            SystemHelpers.RunProcess("netsh.exe", "advfirewall firewall set rule group=\"remote desktop\" new enable=No");
                         ctx.Log("Remote Desktop (RDP) disabled.", LogLevel.Warning);
                     })
             }
@@ -750,40 +755,43 @@ namespace AdminWorks
                     }),
 
                 CardDef.Toggle(Icons.Admin, "Add 'Take Ownership'", "Context Menu",
-                    "Toggles a 'Take Ownership' option on file and folder right-click menus.",
-                    () => SystemHelpers.RegKeyExists(RegistryHive.ClassesRoot, @"*\shell\TakeOwnership") &&
-                          SystemHelpers.RegKeyExists(RegistryHive.ClassesRoot, @"Directory\shell\TakeOwnership"),
+                    "Toggles a per-user 'Take Ownership' option on file and folder right-click menus.",
+                    () => SystemHelpers.RegKeyExists(RegistryHive.CurrentUser, @"Software\Classes\*\shell\TakeOwnership") &&
+                          SystemHelpers.RegKeyExists(RegistryHive.CurrentUser, @"Software\Classes\Directory\shell\TakeOwnership"),
                     ctx =>
                     {
-                        foreach (string p in new[] { @"*\shell\TakeOwnership", @"Directory\shell\TakeOwnership" })
+                        foreach (string p in new[] { @"Software\Classes\*\shell\TakeOwnership", @"Software\Classes\Directory\shell\TakeOwnership" })
                         {
-                            SystemHelpers.SetRegValue(RegistryHive.ClassesRoot, p, "", "Take Ownership", RegistryValueKind.String);
-                            SystemHelpers.SetRegValue(RegistryHive.ClassesRoot, p, "HasLUAShield", "", RegistryValueKind.String);
+                            SystemHelpers.SetRegValue(RegistryHive.CurrentUser, p, "", "Take Ownership", RegistryValueKind.String);
+                            SystemHelpers.SetRegValue(RegistryHive.CurrentUser, p, "HasLUAShield", "", RegistryValueKind.String);
                         }
-                        SystemHelpers.SetRegValue(RegistryHive.ClassesRoot, @"*\shell\TakeOwnership\command", "", "cmd.exe /c takeown /f \"%1\" && icacls \"%1\" /grant *S-1-5-32-544:F", RegistryValueKind.String);
-                        SystemHelpers.SetRegValue(RegistryHive.ClassesRoot, @"Directory\shell\TakeOwnership\command", "", "cmd.exe /c takeown /f \"%1\" /r /d y && icacls \"%1\" /grant *S-1-5-32-544:F /t", RegistryValueKind.String);
-                        ctx.Log("Take Ownership context menu shortcut added.", LogLevel.Success);
+                        SystemHelpers.SetRegValue(RegistryHive.CurrentUser, @"Software\Classes\*\shell\TakeOwnership\command", "", "cmd.exe /c takeown /f \"%1\" && icacls \"%1\" /grant *S-1-5-32-544:F", RegistryValueKind.String);
+                        SystemHelpers.SetRegValue(RegistryHive.CurrentUser, @"Software\Classes\Directory\shell\TakeOwnership\command", "", "cmd.exe /c takeown /f \"%1\" /r /d y && icacls \"%1\" /grant *S-1-5-32-544:F /t", RegistryValueKind.String);
+                        ctx.Log("Take Ownership context menu shortcut added (per-user).", LogLevel.Success);
                     },
                     ctx =>
                     {
+                        SystemHelpers.DeleteRegTree(RegistryHive.CurrentUser, @"Software\Classes\*\shell\TakeOwnership");
+                        SystemHelpers.DeleteRegTree(RegistryHive.CurrentUser, @"Software\Classes\Directory\shell\TakeOwnership");
                         SystemHelpers.DeleteRegTree(RegistryHive.ClassesRoot, @"*\shell\TakeOwnership");
                         SystemHelpers.DeleteRegTree(RegistryHive.ClassesRoot, @"Directory\shell\TakeOwnership");
                         ctx.Log("Take Ownership context menu shortcut removed.", LogLevel.Warning);
                     }),
 
                 CardDef.Toggle(Icons.Admin, "Add 'PowerShell Admin Here'", "Context Menu",
-                    "Toggles an 'Open PowerShell as Administrator' shortcut on background folder clicks.",
-                    () => SystemHelpers.RegKeyExists(RegistryHive.ClassesRoot, @"Directory\Background\shell\OpenElevatedPS"),
+                    "Toggles a per-user 'Open PowerShell as Administrator' shortcut on background folder clicks.",
+                    () => SystemHelpers.RegKeyExists(RegistryHive.CurrentUser, @"Software\Classes\Directory\Background\shell\OpenElevatedPS"),
                     ctx =>
                     {
-                        const string p = @"Directory\Background\shell\OpenElevatedPS";
-                        SystemHelpers.SetRegValue(RegistryHive.ClassesRoot, p, "", "Open PowerShell As Admin Here", RegistryValueKind.String);
-                        SystemHelpers.SetRegValue(RegistryHive.ClassesRoot, p, "Icon", "powershell.exe", RegistryValueKind.String);
-                        SystemHelpers.SetRegValue(RegistryHive.ClassesRoot, p + @"\command", "", "powershell.exe -Command \"Start-Process powershell -Verb RunAs -WorkingDirectory '%V'\"", RegistryValueKind.String);
-                        ctx.Log("'Open PowerShell As Admin Here' added.", LogLevel.Success);
+                        const string p = @"Software\Classes\Directory\Background\shell\OpenElevatedPS";
+                        SystemHelpers.SetRegValue(RegistryHive.CurrentUser, p, "", "Open PowerShell As Admin Here", RegistryValueKind.String);
+                        SystemHelpers.SetRegValue(RegistryHive.CurrentUser, p, "Icon", "powershell.exe", RegistryValueKind.String);
+                        SystemHelpers.SetRegValue(RegistryHive.CurrentUser, p + @"\command", "", "cmd.exe /c set \"TARGET_DIR=%V\" && powershell.exe -NoProfile -Command \"Start-Process powershell.exe -Verb RunAs -WorkingDirectory $env:TARGET_DIR\"", RegistryValueKind.String);
+                        ctx.Log("'Open PowerShell As Admin Here' added (per-user).", LogLevel.Success);
                     },
                     ctx =>
                     {
+                        SystemHelpers.DeleteRegTree(RegistryHive.CurrentUser, @"Software\Classes\Directory\Background\shell\OpenElevatedPS");
                         SystemHelpers.DeleteRegTree(RegistryHive.ClassesRoot, @"Directory\Background\shell\OpenElevatedPS");
                         ctx.Log("'Open PowerShell As Admin Here' removed.", LogLevel.Warning);
                     }),
@@ -974,10 +982,11 @@ namespace AdminWorks
                 }),
 
                 CardDef.Action(Icons.Disk, "DirectStorage BypassIO Audit", "Storage Architecture",
-                    "Inspects Windows 11 BypassIO status on System Drive (C:) for ultra-fast NVMe game loading.", ctx =>
+                    "Inspects Windows 11 BypassIO status on the System Drive for ultra-fast NVMe game loading.", ctx =>
                 {
-                    ctx.Log("Checking DirectStorage BypassIO storage pipeline on C:...", LogLevel.Exec);
-                    SystemHelpers.RunProcess("fsutil.exe", "bypassIo state C:", line =>
+                    string sysDrive = SystemHelpers.GetSystemDriveRoot().TrimEnd('\\');
+                    ctx.Log($"Checking DirectStorage BypassIO storage pipeline on {sysDrive}...", LogLevel.Exec);
+                    SystemHelpers.RunProcess("fsutil.exe", $"bypassIo state {sysDrive}", line =>
                     {
                         if (line.IndexOf("BypassIo is supported", StringComparison.OrdinalIgnoreCase) >= 0) ctx.Log(line, LogLevel.Success);
                         else if (Regex.IsMatch(line, "Error|Not supported|Incompatible", RegexOptions.IgnoreCase)) ctx.Log(line, LogLevel.Warning);
