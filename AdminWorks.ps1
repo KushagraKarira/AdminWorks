@@ -1,13 +1,13 @@
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 if (-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
     $scriptPath = if ($PSCommandPath) { $PSCommandPath } else { $MyInvocation.MyCommand.Path }
-    if (-not $scriptPath -and $MyInvocation.MyCommand.Definition) { $scriptPath = $MyInvocation.MyCommand.Definition }
-    if ($scriptPath -and (Test-Path $scriptPath)) {
+    if ($scriptPath -and $scriptPath.EndsWith(".ps1", [StringComparison]::OrdinalIgnoreCase) -and (Test-Path -LiteralPath $scriptPath -PathType Leaf)) {
         $psHost = if ($PSVersionTable.PSEdition -eq "Core") { "pwsh.exe" } else { "powershell.exe" }
-        Start-Process $psHost -ArgumentList "-NoProfile", "-File `"$scriptPath`"" -Verb RunAs
+        Start-Process -FilePath $psHost -ArgumentList "-NoProfile", "-File", "`"$scriptPath`"" -Verb RunAs
         exit
     } else {
         [System.Windows.Forms.MessageBox]::Show(
-            "AdminWorks Pro requires Administrator privileges.`nPlease launch PowerShell as Administrator and run the script.",
+            "AdminWorks Pro requires Administrator privileges.`nPlease run this application as Administrator.",
             "Administrator Rights Required",
             [System.Windows.Forms.MessageBoxButtons]::OK,
             [System.Windows.Forms.MessageBoxIcon]::Warning
@@ -15,7 +15,6 @@ if (-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdenti
         exit
     }
 }
-Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 $script:AppVersion = "6.1"
 $script:OSBuild    = [Environment]::OSVersion.Version.Build
 if ($script:OSBuild -lt 22000) {
@@ -24,7 +23,7 @@ if ($script:OSBuild -lt 22000) {
         "AdminWorks Pro - Windows 11 Required",
         [System.Windows.Forms.MessageBoxButtons]::OK,
         [System.Windows.Forms.MessageBoxIcon]::Stop
-    )
+    ) | Out-Null
     exit
 }
 
@@ -376,49 +375,50 @@ public class Win11ToggleSwitch : Control {
         int pillY = (this.Height - pillH) / 2;
         int pillX = 2;
 
-        GraphicsPath path = new GraphicsPath();
-        path.AddArc(pillX, pillY, pillH, pillH, 90, 180);
-        path.AddArc(pillX + pillW - pillH, pillY, pillH, pillH, 270, 180);
-        path.CloseFigure();
+        using (GraphicsPath path = new GraphicsPath()) {
+            path.AddArc(pillX, pillY, pillH, pillH, 90, 180);
+            path.AddArc(pillX + pillW - pillH, pillY, pillH, pillH, 270, 180);
+            path.CloseFigure();
 
-        if (_checked) {
-            Color fill = _isHovered ? Color.FromArgb(25, 135, 230) : this.AccentColor;
-            if (_isPressed) fill = Color.FromArgb(0, 105, 190);
-            using (SolidBrush b = new SolidBrush(fill)) {
-                g.FillPath(b, path);
-            }
-            int knobD = 14;
-            int knobX = _isPressed ? pillX + pillW - knobD - 2 : pillX + pillW - knobD - 3;
-            int knobY = pillY + (pillH - knobD) / 2;
-            using (SolidBrush kb = new SolidBrush(this.KnobColor)) {
-                g.FillEllipse(kb, knobX, knobY, knobD, knobD);
-            }
-        } else {
-            Color fill = _isHovered ? Color.FromArgb(40, 46, 58) : this.OffFillColor;
-            using (SolidBrush b = new SolidBrush(fill)) {
-                g.FillPath(b, path);
-            }
-            Color border = _isHovered ? Color.FromArgb(120, 130, 155) : this.OffBorderColor;
-            using (Pen p = new Pen(border, 1.2f)) {
-                g.DrawPath(p, path);
-            }
-            int knobD = 12;
-            int knobX = _isPressed ? pillX + 6 : pillX + 4;
-            int knobY = pillY + (pillH - knobD) / 2;
-            Color knobC = _isHovered ? Color.White : Color.FromArgb(180, 190, 205);
-            using (SolidBrush kb = new SolidBrush(knobC)) {
-                g.FillEllipse(kb, knobX, knobY, knobD, knobD);
+            if (_checked) {
+                Color fill = _isHovered ? Color.FromArgb(25, 135, 230) : this.AccentColor;
+                if (_isPressed) fill = Color.FromArgb(0, 105, 190);
+                using (SolidBrush b = new SolidBrush(fill)) {
+                    g.FillPath(b, path);
+                }
+                int knobD = 14;
+                int knobX = _isPressed ? pillX + pillW - knobD - 2 : pillX + pillW - knobD - 3;
+                int knobY = pillY + (pillH - knobD) / 2;
+                using (SolidBrush kb = new SolidBrush(this.KnobColor)) {
+                    g.FillEllipse(kb, knobX, knobY, knobD, knobD);
+                }
+            } else {
+                Color fill = _isHovered ? Color.FromArgb(40, 46, 58) : this.OffFillColor;
+                using (SolidBrush b = new SolidBrush(fill)) {
+                    g.FillPath(b, path);
+                }
+                Color border = _isHovered ? Color.FromArgb(120, 130, 155) : this.OffBorderColor;
+                using (Pen p = new Pen(border, 1.2f)) {
+                    g.DrawPath(p, path);
+                }
+                int knobD = 12;
+                int knobX = _isPressed ? pillX + 6 : pillX + 4;
+                int knobY = pillY + (pillH - knobD) / 2;
+                Color knobC = _isHovered ? Color.White : Color.FromArgb(180, 190, 205);
+                using (SolidBrush kb = new SolidBrush(knobC)) {
+                    g.FillEllipse(kb, knobX, knobY, knobD, knobD);
+                }
             }
         }
 
         string text = _checked ? OnText : OffText;
         Color textC = _checked ? Color.FromArgb(240, 245, 255) : Color.FromArgb(160, 168, 182);
-        using (SolidBrush tb = new SolidBrush(textC)) {
-            Rectangle textRect = new Rectangle(pillX + pillW + 8, 0, this.Width - (pillX + pillW + 8), this.Height);
-            StringFormat sf = new StringFormat {
-                LineAlignment = StringAlignment.Center,
-                Alignment = StringAlignment.Near
-            };
+        using (SolidBrush tb = new SolidBrush(textC))
+        using (StringFormat sf = new StringFormat {
+            LineAlignment = StringAlignment.Center,
+            Alignment = StringAlignment.Near
+        }) {
+            Rectangle textRect = new Rectangle(pillX + pillW + 8, 0, Math.Max(0, this.Width - (pillX + pillW + 8)), this.Height);
             g.DrawString(text, this.Font, tb, textRect, sf);
         }
     }
@@ -459,7 +459,13 @@ public class Win11CardPanel : Panel {
 
     private GraphicsPath GetRoundPath(Rectangle r, int radius) {
         GraphicsPath path = new GraphicsPath();
-        int d = radius * 2;
+        int maxR = Math.Max(0, Math.Min(r.Width, r.Height) / 2);
+        int effR = Math.Max(0, Math.Min(radius, maxR));
+        if (effR <= 0) {
+            path.AddRectangle(r);
+            return path;
+        }
+        int d = effR * 2;
         path.AddArc(r.X, r.Y, d, d, 180, 90);
         path.AddArc(r.Right - d, r.Y, d, d, 270, 90);
         path.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
@@ -481,24 +487,27 @@ public class Win11CardPanel : Panel {
     }
 
     protected override void OnPaint(PaintEventArgs e) {
+        if (this.Width < 2 || this.Height < 2) return;
         Graphics g = e.Graphics;
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.PixelOffsetMode = PixelOffsetMode.HighQuality;
 
         Rectangle rect = new Rectangle(0, 0, this.Width - 1, this.Height - 1);
-        using (GraphicsPath path = GetRoundPath(rect, this.BorderRadius)) {
+        int effR = Math.Max(0, Math.Min(this.BorderRadius, Math.Min(rect.Width, rect.Height) / 2));
+        using (GraphicsPath path = GetRoundPath(rect, effR)) {
             Color bg = IsHovered ? HoverBackColor : NormalBackColor;
             using (SolidBrush b = new SolidBrush(bg)) {
                 g.FillPath(b, path);
             }
 
-            using (LinearGradientBrush topHighlight = new LinearGradientBrush(
-                new Point(0, 0), new Point(0, 4),
-                Color.FromArgb(25, 255, 255, 255), Color.Transparent)) {
+            if (effR > 0 && rect.Width > effR * 2) {
+                using (LinearGradientBrush topHighlight = new LinearGradientBrush(
+                    new Point(0, 0), new Point(0, 4),
+                    Color.FromArgb(25, 255, 255, 255), Color.Transparent))
                 using (Pen hp = new Pen(topHighlight, 1)) {
-                    g.DrawArc(hp, rect.X, rect.Y, BorderRadius * 2, BorderRadius * 2, 180, 90);
-                    g.DrawLine(hp, rect.X + BorderRadius, rect.Y, rect.Right - BorderRadius, rect.Y);
-                    g.DrawArc(hp, rect.Right - BorderRadius * 2, rect.Y, BorderRadius * 2, BorderRadius * 2, 270, 90);
+                    g.DrawArc(hp, rect.X, rect.Y, effR * 2, effR * 2, 180, 90);
+                    g.DrawLine(hp, rect.X + effR, rect.Y, rect.Right - effR, rect.Y);
+                    g.DrawArc(hp, rect.Right - effR * 2, rect.Y, effR * 2, effR * 2, 270, 90);
                 }
             }
 
@@ -543,7 +552,13 @@ public class Win11Button : Button {
 
     private GraphicsPath GetRoundPath(Rectangle r, int radius) {
         GraphicsPath path = new GraphicsPath();
-        int d = radius * 2;
+        int maxR = Math.Max(0, Math.Min(r.Width, r.Height) / 2);
+        int effR = Math.Max(0, Math.Min(radius, maxR));
+        if (effR <= 0) {
+            path.AddRectangle(r);
+            return path;
+        }
+        int d = effR * 2;
         path.AddArc(r.X, r.Y, d, d, 180, 90);
         path.AddArc(r.Right - d, r.Y, d, d, 270, 90);
         path.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
@@ -580,6 +595,7 @@ public class Win11Button : Button {
     }
 
     protected override void OnPaint(PaintEventArgs e) {
+        if (this.Width < 2 || this.Height < 2) return;
         Graphics g = e.Graphics;
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.PixelOffsetMode = PixelOffsetMode.HighQuality;
@@ -733,11 +749,13 @@ $Form.SuspendLayout()
 Enable-DoubleBuffering $Form
 
 try {
+    $backdropAttr = if ($script:OSBuild -ge 22621) { 38 } else { 1029 }
+    $backdropVal  = if ($script:OSBuild -ge 22621) { 2 } else { 1 }
     @(
         @{ Attr = 20; Val = 1 },                         # DWMWA_USE_IMMERSIVE_DARK_MODE
         @{ Attr = 33; Val = 2 },                         # DWMWA_WINDOW_CORNER_PREFERENCE = DWMWCP_ROUND
         @{ Attr = 34; Val = 0x004E382E },                # DWMWA_BORDER_COLOR
-        @{ Attr = (if ($script:OSBuild -ge 22621) { 38 } else { 1029 }); Val = (if ($script:OSBuild -ge 22621) { 2 } else { 1 }) } # DWMWA_SYSTEMBACKDROP_TYPE = Mica
+        @{ Attr = $backdropAttr; Val = $backdropVal }    # DWMWA_SYSTEMBACKDROP_TYPE = Mica
     ) | ForEach-Object {
         $val = [int]$_.Val
         [NativeMethods]::DwmSetWindowAttribute($Form.Handle, $_.Attr, [ref]$val, 4) | Out-Null
@@ -902,8 +920,10 @@ $LogBox = New-Object System.Windows.Forms.RichTextBox -Property @{
     Dock = "Fill"; BackColor = [System.Drawing.Color]::FromArgb(6, 8, 11); ForeColor = $script:Theme.TextMain; BorderStyle = "None"; ReadOnly = $true
     Font = New-Object System.Drawing.Font("Cascadia Mono", 9, [System.Drawing.FontStyle]::Regular)
 }
-if (-not (New-Object System.Drawing.Font("Cascadia Mono", 9)).FontFamily.Name.Equals("Cascadia Mono", [StringComparison]::OrdinalIgnoreCase)) {
+if (-not $LogBox.Font.FontFamily.Name.Equals("Cascadia Mono", [StringComparison]::OrdinalIgnoreCase)) {
+    $oldFont = $LogBox.Font
     $LogBox.Font = New-Object System.Drawing.Font("Consolas", 9)
+    $oldFont.Dispose()
 }
 $LogContainer.Controls.Add($LogBox); $LogBox.BringToFront()
 $TermHeader.Add_Paint({ param($s, $e) $pen = New-Object System.Drawing.Pen($script:Theme.CardBorder, 1); $e.Graphics.DrawLine($pen, 0, 0, $s.Width, 0); $pen.Dispose() })
@@ -944,7 +964,7 @@ New-TermBtn "CLEAR" { $LogBox.Clear(); Write-Log "Console cleared." "Info" }
 function Write-Log ($Msg, $Type = "Info") {
     if ([string]::IsNullOrWhiteSpace($Msg) -or -not $LogBox -or $LogBox.IsDisposed) { return }
     try {
-        [void]$LogBox.Invoke([System.Action[string, string]]{
+        $append = {
             param($m, $t)
             if (-not $LogBox -or $LogBox.IsDisposed) { return }
             $LogBox.SelectionStart = $LogBox.TextLength
@@ -953,7 +973,12 @@ function Write-Log ($Msg, $Type = "Info") {
             }
             $LogBox.AppendText("[$((Get-Date).ToString('HH:mm:ss'))] [$($t.ToUpper().PadRight(7))] $m`n")
             $LogBox.ScrollToCaret()
-        }, $Msg, $Type)
+        }
+        if ($LogBox.IsHandleCreated -and $LogBox.InvokeRequired) {
+            [void]$LogBox.Invoke([System.Action[string, string]]$append, $Msg, $Type)
+        } else {
+            & $append $Msg $Type
+        }
     } catch {}
 }
 
@@ -1000,6 +1025,7 @@ $StatDisk = New-StatWidget $UI.Disk "SYSTEM DRIVE (C:)"
 $StatUp   = New-StatWidget $UI.Uptime "SYSTEM UPTIME"
 
 $script:CpuCounter = try { $c = New-Object System.Diagnostics.PerformanceCounter("Processor", "% Processor Time", "_Total"); $null = $c.NextValue(); $c } catch { $null }
+$script:LastBootTime = try { (Get-CimInstance Win32_OperatingSystem -ErrorAction Stop).LastBootUpTime } catch { $null }
 
 $script:AllCards       = New-Object System.Collections.Generic.List[PSObject]
 $script:ToggleCards    = New-Object System.Collections.Generic.List[PSObject]
@@ -1049,14 +1075,15 @@ $script:CurrentRunningTask = "Ready"
 function Invoke-AdminWorksAction ($ActionCode, $Button = $null, [scriptblock]$OnComplete = $null) {
     if ($script:IsExecuting) {
         [System.Windows.Forms.MessageBox]::Show(
+            $Form,
             "Another servicing or optimization task is currently running ($script:CurrentRunningTask).`nPlease wait for it to complete.",
             "Operation in Progress",
             [System.Windows.Forms.MessageBoxButtons]::OK,
             [System.Windows.Forms.MessageBoxIcon]::Information
         ) | Out-Null
-        return
+        return $false
     }
-    $taskTitle = if ($Button -and $Button.Parent -and $Button.Parent.Controls[2]) { $Button.Parent.Controls[2].Text } else { "System Task" }
+    $taskTitle = if ($Button -and $Button.Parent -and $Button.Parent.Controls.Count -gt 2) { $Button.Parent.Controls[2].Text } else { "System Task" }
     $script:IsExecuting = $true
     $script:CurrentRunningTask = $taskTitle
 
@@ -1070,79 +1097,136 @@ function Invoke-AdminWorksAction ($ActionCode, $Button = $null, [scriptblock]$On
     }
     if ($LogContainer.Height -le 40) { $LogContainer.Height = 180; $BtnToggleDrawer.Text = "COLLAPSE" }
 
-    $PS = [powershell]::Create().AddScript({
-        param($CodeStr, $LogBox, $Theme)
-        Add-Type -AssemblyName System.Windows.Forms, System.Drawing -ErrorAction SilentlyContinue
-        if (-not (Get-PSDrive -Name HKCR -ErrorAction SilentlyContinue)) {
-            New-PSDrive -Name HKCR -PSProvider Registry -Root HKEY_CLASSES_ROOT -ErrorAction SilentlyContinue | Out-Null
+    $bootstrap = @'
+param($LogBox, $Theme, $OwnerForm)
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing -ErrorAction SilentlyContinue
+if (-not (Get-PSDrive -Name HKCR -ErrorAction SilentlyContinue)) {
+    New-PSDrive -Name HKCR -PSProvider Registry -Root HKEY_CLASSES_ROOT -ErrorAction SilentlyContinue | Out-Null
+}
+function Write-Log ($Msg, $Type = "Info") {
+    if ([string]::IsNullOrWhiteSpace($Msg) -or -not $LogBox -or $LogBox.IsDisposed) { return }
+    try {
+        $append = {
+            param($m, $t)
+            if (-not $LogBox -or $LogBox.IsDisposed) { return }
+            $LogBox.SelectionStart = $LogBox.TextLength
+            $LogBox.SelectionColor = switch ($t) { "Success" { $Theme.Success } "Warning" { $Theme.Warning } "Error" { $Theme.Danger } "Exec" { $Theme.AccentGlow } Default { $Theme.TextMuted } }
+            $LogBox.AppendText("[$((Get-Date).ToString('HH:mm:ss'))] [$($t.ToUpper().PadRight(7))] $m`n")
+            $LogBox.ScrollToCaret()
         }
-        function Write-Log ($Msg, $Type = "Info") {
-            if ([string]::IsNullOrWhiteSpace($Msg) -or -not $LogBox -or $LogBox.IsDisposed) { return }
-            try {
-                [void]$LogBox.Invoke([System.Action[string, string]]{
-                    param($m, $t)
-                    if (-not $LogBox -or $LogBox.IsDisposed) { return }
-                    $LogBox.SelectionStart = $LogBox.TextLength
-                    $LogBox.SelectionColor = switch ($t) { "Success" { $Theme.Success } "Warning" { $Theme.Warning } "Error" { $Theme.Danger } "Exec" { $Theme.AccentGlow } Default { $Theme.TextMuted } }
-                    $LogBox.AppendText("[$((Get-Date).ToString('HH:mm:ss'))] [$($t.ToUpper().PadRight(7))] $m`n")
-                    $LogBox.ScrollToCaret()
-                }, $Msg, $Type)
-            } catch {}
+        if ($LogBox.IsHandleCreated -and $LogBox.InvokeRequired) {
+            [void]$LogBox.Invoke([System.Action[string, string]]$append, $Msg, $Type)
+        } else {
+            & $append $Msg $Type
         }
-        function Restart-Explorer {
-            Stop-Process -Name explorer -Force -ErrorAction SilentlyContinue
-            Start-Sleep -Milliseconds 600
-            if (-not (Get-Process explorer -ErrorAction SilentlyContinue)) { Start-Process explorer.exe }
-        }
-        function Get-UserDesktopPath {
-            $desk = [Environment]::GetFolderPath("Desktop")
-            if (-not (Test-Path $desk)) { $desk = if ($env:USERPROFILE) { "$env:USERPROFILE\Desktop" } else { $env:TEMP } }
-            return $desk
-        }
-        function Update-AdminWorksSuite {
-            Write-Log "Navigating to AdminWorks GitHub Releases..." "Exec"
-            Start-Process "https://github.com/KushagraKarira/AdminWorks/releases"
-            Write-Log "GitHub Releases opened in browser." "Success"
-        }
-        function Set-PowerSchemeUltimate {
-            $planOut = powercfg -duplicatescheme e9a42b02-d5df-448d-aa00-03f14749eb61 2>$null
-            if ($planOut -match '([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})') { powercfg /setactive $matches[1] | Out-Null }
-            else { powercfg /setactive e9a42b02-d5df-448d-aa00-03f14749eb61 2>$null | Out-Null }
-        }
-        function Install-WingetPackage ($PackageId, $Name, $Source = $null) {
-            if (-not (Get-Command winget -ErrorAction SilentlyContinue)) { Write-Log "Winget is missing. Run 'Install / Repair Winget' first." "Error"; return }
-            Write-Log "Installing $Name via Winget..." "Exec"
-            $cmdArgs = @("install", $PackageId, "--silent", "--accept-package-agreements", "--accept-source-agreements", "--disable-interactivity")
-            if ($Source) { $cmdArgs += @("--source", $Source) }
-            winget @cmdArgs | Out-Null
-            Write-Log "$Name installation completed." "Success"
-        }
-        try {
-            $Exec = [scriptblock]::Create($CodeStr)
-            & $Exec
-        } catch { Write-Log "Execution Error: $($_.Exception.Message)" "Error" }
-    }).AddArgument($ActionCode).AddArgument($LogBox).AddArgument($script:Theme)
+    } catch {}
+}
+function Confirm-UserAction ($Message, $Title) {
+    if ($OwnerForm -and -not $OwnerForm.IsDisposed -and $OwnerForm.IsHandleCreated) {
+        return [bool]$OwnerForm.Invoke([System.Func[bool]]{
+            $res = [System.Windows.Forms.MessageBox]::Show(
+                $OwnerForm,
+                $Message,
+                $Title,
+                [System.Windows.Forms.MessageBoxButtons]::YesNo,
+                [System.Windows.Forms.MessageBoxIcon]::Warning
+            )
+            return ($res -eq [System.Windows.Forms.DialogResult]::Yes)
+        })
+    }
+    $res = [System.Windows.Forms.MessageBox]::Show(
+        $Message,
+        $Title,
+        [System.Windows.Forms.MessageBoxButtons]::YesNo,
+        [System.Windows.Forms.MessageBoxIcon]::Warning
+    )
+    return ($res -eq [System.Windows.Forms.DialogResult]::Yes)
+}
+function Set-RegistryValue ($Path, $Name, $Value, $Type = "DWord") {
+    if (-not (Test-Path -LiteralPath $Path)) {
+        New-Item -Path $Path -Force -ErrorAction Stop | Out-Null
+    }
+    Set-ItemProperty -LiteralPath $Path -Name $Name -Value $Value -Type $Type -ErrorAction Stop
+}
+function Remove-RegistryValue ($Path, $Name) {
+    if (Test-Path -LiteralPath $Path) {
+        Remove-ItemProperty -LiteralPath $Path -Name $Name -ErrorAction SilentlyContinue
+    }
+}
+function Restart-Explorer {
+    Stop-Process -Name explorer -Force -ErrorAction SilentlyContinue
+    Start-Sleep -Milliseconds 600
+    if (-not (Get-Process explorer -ErrorAction SilentlyContinue)) { Start-Process explorer.exe }
+}
+function Get-UserDesktopPath {
+    $desk = [Environment]::GetFolderPath("Desktop")
+    if (-not (Test-Path $desk)) { $desk = if ($env:USERPROFILE) { "$env:USERPROFILE\Desktop" } else { $env:TEMP } }
+    return $desk
+}
+function Update-AdminWorksSuite {
+    Write-Log "Navigating to AdminWorks GitHub Releases..." "Exec"
+    Start-Process "https://github.com/KushagraKarira/AdminWorks/releases"
+    Write-Log "GitHub Releases opened in browser." "Success"
+}
+function Set-PowerSchemeUltimate {
+    $planOut = powercfg -duplicatescheme e9a42b02-d5df-448d-aa00-03f14749eb61 2>$null
+    if ($planOut -match '([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})') { powercfg /setactive $matches[1] | Out-Null }
+    else { powercfg /setactive e9a42b02-d5df-448d-aa00-03f14749eb61 2>$null | Out-Null }
+}
+function Install-WingetPackage ($PackageId, $Name, $Source = $null) {
+    if (-not (Get-Command winget -ErrorAction SilentlyContinue)) { Write-Log "Winget is missing. Run 'Install / Repair Winget' first." "Error"; return }
+    Write-Log "Installing $Name via Winget..." "Exec"
+    $cmdArgs = @("install", $PackageId, "--silent", "--accept-package-agreements", "--accept-source-agreements", "--disable-interactivity")
+    if ($Source) { $cmdArgs += @("--source", $Source) }
+    winget @cmdArgs | Out-Null
+    Write-Log "$Name installation completed." "Success"
+}
+$failed = $false
+try {
+    & {
+'@
+    $wrappedScript = $bootstrap + "`n" + $ActionCode + "`n" + @'
+    }
+} catch {
+    $failed = $true
+    Write-Log "Execution Error: $($_.Exception.Message)" "Error"
+}
+return (-not $failed)
+'@
 
     $Runspace = [runspacefactory]::CreateRunspace()
     $Runspace.ThreadOptions = "ReuseThread"
     $Runspace.Open()
+    $PS = [powershell]::Create()
     $PS.Runspace = $Runspace
-    $null = $PS.BeginInvoke()
+    [void]$PS.AddScript($wrappedScript).AddArgument($LogBox).AddArgument($script:Theme).AddArgument($Form)
+    $handle = $PS.BeginInvoke()
 
     $Timer = New-Object System.Windows.Forms.Timer -Property @{Interval = 300}
-    $Timer.Tag = @{ Button = $Button; PS = $PS; Runspace = $Runspace; OnComplete = $OnComplete }
+    $Timer.Tag = @{ Button = $Button; PS = $PS; Runspace = $Runspace; Handle = $handle; OnComplete = $OnComplete }
     $Timer.Add_Tick({
         $State = $this.Tag
         if ($State.PS.InvocationStateInfo.State -ne "Running") {
             $script:IsExecuting = $false
             $script:CurrentRunningTask = "Ready"
+            $succeeded = $true
+            try {
+                $out = $State.PS.EndInvoke($State.Handle)
+                if ($out -and ($out[-1] -is [bool])) { $succeeded = $out[-1] }
+                if ($State.PS.InvocationStateInfo.State -eq "Failed") { $succeeded = $false }
+            } catch { $succeeded = $false }
             if ($State.Button -and -not $State.Button.IsDisposed) {
                 $State.Button.Enabled = $true
-                if ($State.OnComplete) { & $State.OnComplete $State.Button }
+                if ($State.OnComplete) { & $State.OnComplete $State.Button $succeeded }
                 else {
                     if ($State.Button -is [Win11Button]) {
-                        $State.Button.Text = "DONE"
-                        $State.Button.NormalBackColor = $script:Theme.Success
+                        if ($succeeded) {
+                            $State.Button.Text = "DONE"
+                            $State.Button.NormalBackColor = $script:Theme.Success
+                        } else {
+                            $State.Button.Text = "ERROR"
+                            $State.Button.NormalBackColor = $script:Theme.Danger
+                        }
                         $State.Button.ForeColor = [System.Drawing.Color]::White
                     }
                 }
@@ -1153,6 +1237,7 @@ function Invoke-AdminWorksAction ($ActionCode, $Button = $null, [scriptblock]$On
         }
     })
     $Timer.Start()
+    return $true
 }
 
 function New-BaseCardPanel ($CategoryPanel, $CategoryTag, $IconGlyph, $Title, $Desc, $IsToggle) {
@@ -1207,14 +1292,19 @@ function New-TweakCard ($CategoryPanel, $IconGlyph, $Title, $CategoryTag, $Desc,
     }
     $Btn.Font = New-Object System.Drawing.Font($GlobalFont, 7.5, [System.Drawing.FontStyle]::Bold)
     $Btn.Add_Click({
-        Invoke-AdminWorksAction $this.Tag $this {
-            param($b)
+        [void](Invoke-AdminWorksAction $this.Tag $this {
+            param($b, $ok)
             if ($b -is [Win11Button]) {
-                $b.Text = "DONE"
-                $b.NormalBackColor = $script:Theme.Success
+                if ($ok) {
+                    $b.Text = "DONE"
+                    $b.NormalBackColor = $script:Theme.Success
+                } else {
+                    $b.Text = "ERROR"
+                    $b.NormalBackColor = $script:Theme.Danger
+                }
                 $b.ForeColor = [System.Drawing.Color]::White
             }
-        }
+        })
     })
     $P.Controls.Add($Btn); $CategoryPanel.Controls.Add($P)
     $script:AllCards.Add([PSCustomObject]@{ Title = $Title; Category = $CategoryTag; Description = $Desc; Panel = $P })
@@ -1245,10 +1335,16 @@ function New-ToggleCard ($CategoryPanel, $IconGlyph, $Title, $CategoryTag, $Desc
     $Toggle.Tag = $ToggleMeta
 
     $Toggle.Add_CheckedChanged({
-        $T = $this; $Meta = $T.Tag; $TargetActive = $T.Checked
+        $T = $this; $Meta = $T.Tag; $PrevActive = $Meta.IsActive; $TargetActive = $T.Checked
         $TargetCode = if ($TargetActive) { $Meta.EnableCode } else { $Meta.DisableCode }
-        $Meta.IsActive = $TargetActive
-        Invoke-AdminWorksAction $TargetCode $T { param($ctrl) }
+        $started = Invoke-AdminWorksAction $TargetCode $T ({
+            param($ctrl, $ok)
+            if ($ok) { $Meta.IsActive = $TargetActive }
+            else { Update-ToggleStateVisual $ctrl $PrevActive }
+        }.GetNewClosure())
+        if (-not $started) {
+            Update-ToggleStateVisual $T $PrevActive
+        }
     })
 
     $P.Controls.Add($Toggle); $CategoryPanel.Controls.Add($P)
@@ -1257,11 +1353,13 @@ function New-ToggleCard ($CategoryPanel, $IconGlyph, $Title, $CategoryTag, $Desc
 }
 
 function New-RegToggle ($Panel, $Icon, $Title, $Tag, $Desc, $Path, $Name, $OnVal = 1, $OffVal = 0, $RestartExp = $false) {
-    $p = "$Path" -replace '^HKCU:\\?', 'HKCU\' -replace '^HKLM:\\?', 'HKLM\'
+    $escPath  = ([string]$Path).Replace("'", "''")
+    $escName  = ([string]$Name).Replace("'", "''")
+    $escTitle = ([string]$Title).Replace("'", "''")
     $restartCode = if ($RestartExp) { "Restart-Explorer;" } else { "" }
-    $enableCode = "reg add `"$p`" /v `"$Name`" /t REG_DWORD /d $OnVal /f | Out-Null; $restartCode Write-Log `"$Title enabled.`" `"Success`""
-    $disableCode = "reg add `"$p`" /v `"$Name`" /t REG_DWORD /d $OffVal /f | Out-Null; $restartCode Write-Log `"$Title disabled.`" `"Warning`""
-    $checkAction = { (Get-ItemProperty $Path -ErrorAction SilentlyContinue).$Name -eq $OnVal }.GetNewClosure()
+    $enableCode  = "Set-RegistryValue '$escPath' '$escName' $OnVal 'DWord'; $restartCode Write-Log '$escTitle enabled.' 'Success'"
+    $disableCode = "Set-RegistryValue '$escPath' '$escName' $OffVal 'DWord'; $restartCode Write-Log '$escTitle disabled.' 'Warning'"
+    $checkAction = { (Get-ItemProperty -LiteralPath $Path -ErrorAction SilentlyContinue).$Name -eq $OnVal }.GetNewClosure()
 
     New-ToggleCard $Panel $Icon $Title $Tag $Desc $checkAction $enableCode $disableCode
 }
@@ -1322,9 +1420,13 @@ foreach ($tab in $TabList) {
     $Banner = New-Object System.Windows.Forms.Panel -Property @{ Height = 34; Width = 800; BackColor = [System.Drawing.Color]::Transparent; Margin = New-Object System.Windows.Forms.Padding(6, 6, 6, 10); Tag = "Banner" }
     $BannerIcon  = New-Object System.Windows.Forms.Label -Property @{ Text = $tab.Icon; Location = New-Object System.Drawing.Point(2, 4); Size = New-Object System.Drawing.Size(24, 24); ForeColor = $script:Theme.AccentGlow; Font = New-Object System.Drawing.Font($IconFont, 11); UseMnemonic = $false }
     $BannerTitle = New-Object System.Windows.Forms.Label -Property @{ Text = $tab.Name.ToUpper(); Location = New-Object System.Drawing.Point(28, 4); AutoSize = $true; ForeColor = $script:Theme.TextMain; Font = New-Object System.Drawing.Font($GlobalFont, 10.5, [System.Drawing.FontStyle]::Bold); UseMnemonic = $false }
-    $BannerDesc  = New-Object System.Windows.Forms.Label -Property @{ Text = "— $($tab.Desc)"; Location = New-Object System.Drawing.Point(180, 6); AutoSize = $true; ForeColor = $script:Theme.TextSubtle; Font = New-Object System.Drawing.Font($GlobalFont, 8.5); UseMnemonic = $false }
+    $BannerDesc  = New-Object System.Windows.Forms.Label -Property @{ Text = "$([char]0x2014) $($tab.Desc)"; Location = New-Object System.Drawing.Point(180, 6); AutoSize = $true; ForeColor = $script:Theme.TextSubtle; Font = New-Object System.Drawing.Font($GlobalFont, 8.5); UseMnemonic = $false }
     $Banner.Controls.AddRange(@($BannerIcon, $BannerTitle, $BannerDesc))
-    $Banner.Add_Layout({ if ($BannerTitle -and $BannerDesc) { $BannerDesc.Left = $BannerTitle.Right + 8 } })
+    $Banner.Add_Layout({
+        if ($this.Controls.Count -ge 3) {
+            $this.Controls[2].Left = $this.Controls[1].Right + 8
+        }
+    })
     $Flow.Controls.Add($Banner)
     $Flow.SetFlowBreak($Banner, $true)
 
@@ -1370,6 +1472,7 @@ foreach ($tab in $TabList) {
     $ItemPanel.Add_Click({ Select-Tab $this.Tag })
     $IconLbl.Add_Click({ Select-Tab $this.Parent.Tag })
     $TextLbl.Add_Click({ Select-Tab $this.Parent.Tag })
+    $BadgeLbl.Add_Click({ Select-Tab $this.Parent.Tag })
     $ItemPanel.Add_MouseEnter({ if ($script:CurrentTabId -ne $this.Tag) { $this.BackColor = $script:Theme.SidebarHover } })
     $ItemPanel.Add_MouseLeave({ if ($script:CurrentTabId -ne $this.Tag) { $this.BackColor = $script:Theme.Sidebar } })
     $Sidebar.Controls.Add($ItemPanel)
@@ -1484,13 +1587,8 @@ New-TweakCard $P_Maint $UI.Maint "Reset Print Spooler" "Printer Fix" "Clears stu
     Write-Log "Print Spooler reset and queue cleared." "Success"
 }
 New-TweakCard $P_Maint $UI.Admin "Purge Windows Event Logs" "Log Cleaner" "Clears all Application, System, Security, and Setup event logs to free space." {
-    $confirm = [System.Windows.Forms.MessageBox]::Show(
-        "Are you sure you want to clear all Windows Event Logs (Application, System, Security, etc.)? This action is irreversible.",
-        "Confirm Event Log Purge",
-        [System.Windows.Forms.MessageBoxButtons]::YesNo,
-        [System.Windows.Forms.MessageBoxIcon]::Warning
-    )
-    if ($confirm -ne [System.Windows.Forms.DialogResult]::Yes) {
+    $confirmed = Confirm-UserAction "Are you sure you want to clear all Windows Event Logs (Application, System, Security, etc.)? This action is irreversible." "Confirm Event Log Purge"
+    if (-not $confirmed) {
         Write-Log "Event Log purge cancelled by user." "Info"
         return
     }
@@ -1516,18 +1614,18 @@ New-TweakCard $P_Maint $UI.Refresh "Rebuild Windows Search Index" "Search Fix" "
 $P_Perf = $script:CategoryPanels["Perf"]
 New-TweakCard $P_Perf $UI.Perf "Ultimate Power Plan" "Power Scheme" "Unlocks and activates the hidden Windows Ultimate Performance power plan." {
     Set-PowerSchemeUltimate
-    Set-ItemProperty -Path "HKCU:\Control Panel\Desktop" -Name "MenuShowDelay" -Value "0" 
+    Set-RegistryValue "HKCU:\Control Panel\Desktop" "MenuShowDelay" "0" "String"
     Write-Log "Ultimate Performance power plan applied." "Success"
 }
 New-TweakCard $P_Perf $UI.Sparkle "Visual Responsiveness" "UI Boost" "Disables window animations, fading effects, and acrylic transparency for max FPS without clobbering font smoothing." {
-    reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\VisualEffects" /v VisualFXSetting /t REG_DWORD /d 2 /f | Out-Null
-    reg add "HKCU\Control Panel\Desktop\WindowMetrics" /v MinAnimate /t REG_SZ /d 0 /f | Out-Null
-    reg add "HKCU\Control Panel\Desktop" /v MenuShowDelay /t REG_SZ /d 0 /f | Out-Null
-    reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize" /v EnableTransparency /t REG_DWORD /d 0 /f | Out-Null
+    Set-RegistryValue "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\VisualEffects" "VisualFXSetting" 2 "DWord"
+    Set-RegistryValue "HKCU:\Control Panel\Desktop\WindowMetrics" "MinAnimate" "0" "String"
+    Set-RegistryValue "HKCU:\Control Panel\Desktop" "MenuShowDelay" "0" "String"
+    Set-RegistryValue "HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize" "EnableTransparency" 0 "DWord"
     Write-Log "Visual latency minimized and UI animations disabled." "Success"
 }
 New-TweakCard $P_Perf $UI.Cpu "Foreground CPU Boost" "Thread Priority" "Configures Win32PrioritySeparation to prioritize foreground applications." {
-    reg add "HKLM\SYSTEM\CurrentControlSet\Control\PriorityControl" /v Win32PrioritySeparation /t REG_DWORD /d 38 /f | Out-Null
+    Set-RegistryValue "HKLM:\SYSTEM\CurrentControlSet\Control\PriorityControl" "Win32PrioritySeparation" 38 "DWord"
     Write-Log "Foreground app priority separation optimized (Value: 38)." "Success"
 }
 New-RegToggle $P_Perf $UI.Sparkle "Kill GameDVR & Capture" "Gaming Latency" "Disables Xbox GameDVR background screen recording to eliminate micro-stuttering." `
@@ -1556,16 +1654,19 @@ New-RegToggle $P_Perf $UI.Display "Auto HDR for Gaming" "DirectX Gaming" "Toggle
     "HKCU:\Software\Microsoft\Direct3D" "EnableAutoHDR" 1 0
 New-ToggleCard $P_Perf $UI.Sparkle "Windowed Game Latency" "Gaming Boost" "Upgrades presentation model for windowed games in Windows 11 to minimize latency & enable VRR." `
     { (Get-ItemProperty "HKCU:\Software\Microsoft\DirectX\UserGpuPreferences" -ErrorAction SilentlyContinue).DirectXUserGlobalSettings -like "*SwapEffectUpgradeEnable=1*" } `
-    { reg add "HKCU\Software\Microsoft\DirectX\UserGpuPreferences" /v "DirectXUserGlobalSettings" /t REG_SZ /d "SwapEffectUpgradeEnable=1;" /f | Out-Null; Write-Log "Windowed Game Optimizations enabled." "Success" } `
-    { reg delete "HKCU\Software\Microsoft\DirectX\UserGpuPreferences" /v "DirectXUserGlobalSettings" /f 2>$null | Out-Null; Write-Log "Windowed Game Optimizations restored to default." "Warning" }
+    { Set-RegistryValue "HKCU:\Software\Microsoft\DirectX\UserGpuPreferences" "DirectXUserGlobalSettings" "SwapEffectUpgradeEnable=1;" "String"; Write-Log "Windowed Game Optimizations enabled." "Success" } `
+    { Remove-RegistryValue "HKCU:\Software\Microsoft\DirectX\UserGpuPreferences" "DirectXUserGlobalSettings"; Write-Log "Windowed Game Optimizations restored to default." "Warning" }
 New-TweakCard $P_Perf $UI.Shield "Core Isolation (HVCI) Audit" "Security & VBS" "Audits Virtualization-Based Security (VBS) and Hypervisor-Enforced Code Integrity (Memory Integrity)." {
     Write-Log "Auditing Windows 11 Virtualization-Based Security (VBS)..." "Exec"
     $dg = Get-CimInstance -ClassName Win32_DeviceGuard -Namespace root\Microsoft\Windows\DeviceGuard -ErrorAction SilentlyContinue
     if ($dg) {
         $vbsStatus = switch ($dg.VirtualizationBasedSecurityStatus) { 0 { "Disabled" } 1 { "Enabled (Configured)" } 2 { "Running (Active)" } Default { "Unknown" } }
-        Write-Log "VBS Security Status: $vbsStatus" (if ($dg.VirtualizationBasedSecurityStatus -eq 2) { "Success" } else { "Warning" })
+        $vbsLevel = if ($dg.VirtualizationBasedSecurityStatus -eq 2) { "Success" } else { "Warning" }
+        Write-Log "VBS Security Status: $vbsStatus" $vbsLevel
         $hvci = (Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Control\DeviceGuard\Scenarios\HypervisorEnforcedCodeIntegrity" -ErrorAction SilentlyContinue).Enabled
-        Write-Log "Memory Integrity (HVCI): $(if ($hvci -eq 1) { 'Enabled (Active)' } else { 'Disabled' })" (if ($hvci -eq 1) { "Success" } else { "Info" })
+        $hvciText = if ($hvci -eq 1) { "Enabled (Active)" } else { "Disabled" }
+        $hvciLevel = if ($hvci -eq 1) { "Success" } else { "Info" }
+        Write-Log "Memory Integrity (HVCI): $hvciText" $hvciLevel
     } else { Write-Log "DeviceGuard VBS provider not accessible." "Warning" }
 }
 
@@ -1608,14 +1709,15 @@ New-TweakCard $P_Net $UI.Perf "DNS Benchmark Test" "Diagnostics" "Pings Cloudfla
     ) | ForEach-Object {
         $test = Test-Connection -ComputerName $_.IP -Count 3 -ErrorAction SilentlyContinue
         if ($test) {
-            $avg = [math]::Round(($test | Measure-Object -Property ResponseTime -Average).Average, 1)
+            $times = $test | ForEach-Object { if ($null -ne $_.ResponseTime) { $_.ResponseTime } else { $_.Latency } }
+            $avg = [math]::Round(($times | Measure-Object -Average).Average, 1)
             Write-Log "$($_.Name) ($($_.IP)): Avg Latency = $avg ms" "Success"
         } else { Write-Log "$($_.Name) ($($_.IP)): 100% Packet Loss" "Error" }
     }
 }
 New-TweakCard $P_Net $UI.Privacy "Wi-Fi Profiles & Security Audit" "Security & Keys" "Audits all saved wireless network profiles, authentication types, and ciphers." {
     Write-Log "Auditing saved Wi-Fi profiles..." "Exec"
-    $profiles = netsh wlan show profiles | Select-String "All User Profile" | ForEach-Object { ($_ -split ":")[-1].Trim() }
+    $profiles = netsh wlan show profiles | Select-String "All User Profile" | ForEach-Object { ($_.Line -split ":", 2)[-1].Trim() }
     if ($profiles) {
         foreach ($prof in $profiles) {
             $details = netsh wlan show profile name="$prof"
@@ -1669,13 +1771,8 @@ New-ToggleCard $P_Net $UI.Shield "Remote Desktop (RDP)" "Remote Admin" "Toggles 
 
 $P_Privacy = $script:CategoryPanels["Privacy"]
 New-TweakCard $P_Privacy $UI.Apps "Universal OEM Debloat" "App Purge" "Removes consumer bloatware (TikTok, CandyCrush, McAfee, Netflix, DevHome, etc.)." {
-    $confirm = [System.Windows.Forms.MessageBox]::Show(
-        "Are you sure you want to remove pre-installed third-party consumer packages?`n`nPackages targeted include Spotify, Netflix, TikTok, McAfee, DevHome, etc.",
-        "Confirm Universal Debloat",
-        [System.Windows.Forms.MessageBoxButtons]::YesNo,
-        [System.Windows.Forms.MessageBoxIcon]::Warning
-    )
-    if ($confirm -ne [System.Windows.Forms.DialogResult]::Yes) {
+    $confirmed = Confirm-UserAction "Are you sure you want to remove pre-installed third-party consumer packages?`n`nPackages targeted include Spotify, Netflix, TikTok, McAfee, DevHome, etc." "Confirm Universal Debloat"
+    if (-not $confirmed) {
         Write-Log "Universal Debloat cancelled by user." "Info"
         return
     }
@@ -1705,18 +1802,18 @@ New-TweakCard $P_Privacy $UI.Apps "Universal OEM Debloat" "App Purge" "Removes c
 New-ToggleCard $P_Privacy $UI.Search "Disable Copilot & Web Search" "Search & AI" "Toggles Windows Copilot, Taskbar Widgets, and Start Menu Bing Web search." `
     { (Get-ItemProperty 'HKCU:\Software\Policies\Microsoft\Windows\WindowsCopilot' -ErrorAction SilentlyContinue).TurnOffWindowsCopilot -eq 1 } `
     {
-        reg add "HKCU\Software\Policies\Microsoft\Windows\WindowsCopilot" /v "TurnOffWindowsCopilot" /t REG_DWORD /d 1 /f | Out-Null
-        reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced" /v "TaskbarDa" /t REG_DWORD /d 0 /f | Out-Null
-        reg add "HKCU\Software\Policies\Microsoft\Windows\Explorer" /v "DisableSearchBoxSuggestions" /t REG_DWORD /d 1 /f | Out-Null
-        reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\SearchSettings" /v "IsDynamicSearchBoxEnabled" /t REG_DWORD /d 0 /f | Out-Null
+        Set-RegistryValue "HKCU:\Software\Policies\Microsoft\Windows\WindowsCopilot" "TurnOffWindowsCopilot" 1 "DWord"
+        Set-RegistryValue "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced" "TaskbarDa" 0 "DWord"
+        Set-RegistryValue "HKCU:\Software\Policies\Microsoft\Windows\Explorer" "DisableSearchBoxSuggestions" 1 "DWord"
+        Set-RegistryValue "HKCU:\Software\Microsoft\Windows\CurrentVersion\SearchSettings" "IsDynamicSearchBoxEnabled" 0 "DWord"
         Restart-Explorer
         Write-Log "Windows Copilot, Widgets, and Start Web Search disabled." "Success"
     } `
     {
-        reg delete "HKCU\Software\Policies\Microsoft\Windows\WindowsCopilot" /v "TurnOffWindowsCopilot" /f 2>$null | Out-Null
-        reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced" /v "TaskbarDa" /t REG_DWORD /d 1 /f | Out-Null
-        reg delete "HKCU\Software\Policies\Microsoft\Windows\Explorer" /v "DisableSearchBoxSuggestions" /f 2>$null | Out-Null
-        reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\SearchSettings" /v "IsDynamicSearchBoxEnabled" /t REG_DWORD /d 1 /f | Out-Null
+        Remove-RegistryValue "HKCU:\Software\Policies\Microsoft\Windows\WindowsCopilot" "TurnOffWindowsCopilot"
+        Set-RegistryValue "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced" "TaskbarDa" 1 "DWord"
+        Remove-RegistryValue "HKCU:\Software\Policies\Microsoft\Windows\Explorer" "DisableSearchBoxSuggestions"
+        Set-RegistryValue "HKCU:\Software\Microsoft\Windows\CurrentVersion\SearchSettings" "IsDynamicSearchBoxEnabled" 1 "DWord"
         Restart-Explorer
         Write-Log "Windows Copilot and Search Suggestions restored." "Warning"
     }
@@ -1725,7 +1822,7 @@ New-TweakCard $P_Privacy $UI.Privacy "Disable Recall & AI Tracking" "Privacy" "D
         Disable-WindowsOptionalFeature -Online -FeatureName "Recall" -Remove -NoRestart -ErrorAction SilentlyContinue | Out-Null
         Write-Log "Windows Recall AI feature uninstalled/removed." "Success"
     } else { Write-Log "Windows Recall feature not present on this package image." "Info" }
-    reg add "HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsAI" /v "DisableAIDataAnalysis" /t REG_DWORD /d 1 /f | Out-Null
+    Set-RegistryValue "HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsAI" "DisableAIDataAnalysis" 1 "DWord"
     Write-Log "Windows Recall and AI telemetry policies disabled." "Success"
 }
 New-RegToggle $P_Privacy $UI.Shield "Disable AI Data Analysis" "Windows 11 AI" "Toggles system-wide model training, telemetry feedback, and diagnostic AI analysis policies." `
@@ -1735,15 +1832,15 @@ New-ToggleCard $P_Privacy $UI.Shield "Kill Telemetry & DiagTrack" "Privacy" "Tog
     {
         Stop-Service "DiagTrack", "dmwappushservice" -ErrorAction SilentlyContinue
         Set-Service "DiagTrack", "dmwappushservice" -StartupType Disabled -ErrorAction SilentlyContinue
-        reg add "HKLM\SOFTWARE\Policies\Microsoft\Windows\DataCollection" /v AllowTelemetry /t REG_DWORD /d 0 /f | Out-Null
-        reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\Privacy" /v "TailoredExperiencesWithDiagnosticDataEnabled" /t REG_DWORD /d 0 /f | Out-Null
+        Set-RegistryValue "HKLM:\SOFTWARE\Policies\Microsoft\Windows\DataCollection" "AllowTelemetry" 0 "DWord"
+        Set-RegistryValue "HKCU:\Software\Microsoft\Windows\CurrentVersion\Privacy" "TailoredExperiencesWithDiagnosticDataEnabled" 0 "DWord"
         Write-Log "Diagnostic data and telemetry logging disabled." "Success"
     } `
     {
         Set-Service "DiagTrack", "dmwappushservice" -StartupType Automatic -ErrorAction SilentlyContinue
         Start-Service "DiagTrack" -ErrorAction SilentlyContinue
-        reg delete "HKLM\SOFTWARE\Policies\Microsoft\Windows\DataCollection" /v AllowTelemetry /f 2>$null | Out-Null
-        reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\Privacy" /v "TailoredExperiencesWithDiagnosticDataEnabled" /t REG_DWORD /d 1 /f | Out-Null
+        Remove-RegistryValue "HKLM:\SOFTWARE\Policies\Microsoft\Windows\DataCollection" "AllowTelemetry"
+        Set-RegistryValue "HKCU:\Software\Microsoft\Windows\CurrentVersion\Privacy" "TailoredExperiencesWithDiagnosticDataEnabled" 1 "DWord"
         Write-Log "Telemetry services restored." "Warning"
     }
 New-TweakCard $P_Privacy $UI.Shield "Block Telemetry via Firewall" "Security" "Creates outbound Windows Defender Firewall rules blocking telemetry endpoints." {
@@ -1774,17 +1871,17 @@ New-RegToggle $P_Privacy $UI.Admin "Activity History & Timeline" "Privacy" "Togg
 $P_Context = $script:CategoryPanels["Context"]
 New-ToggleCard $P_Context $UI.Context "Classic Context Menu" "Context Menu" "Toggles the Windows 10 full right-click context menu without 'Show more options'." `
     { Test-Path "HKCU:\Software\Classes\CLSID\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}\InprocServer32" } `
-    { reg add "HKCU\Software\Classes\CLSID\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}\InprocServer32" /f /ve | Out-Null; Restart-Explorer; Write-Log "Classic Context Menu enabled." "Success" } `
-    { reg delete "HKCU\Software\Classes\CLSID\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}" /f 2>$null | Out-Null; Restart-Explorer; Write-Log "Windows 11 Modern Context Menu restored." "Warning" }
+    { Set-RegistryValue "HKCU:\Software\Classes\CLSID\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}\InprocServer32" "(Default)" "" "String"; Restart-Explorer; Write-Log "Classic Context Menu enabled." "Success" } `
+    { Remove-Item -LiteralPath "HKCU:\Software\Classes\CLSID\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}" -Recurse -Force -ErrorAction SilentlyContinue; Restart-Explorer; Write-Log "Windows 11 Modern Context Menu restored." "Warning" }
 New-ToggleCard $P_Context $UI.Admin "Add 'Take Ownership'" "Context Menu" "Toggles a 'Take Ownership' option on file and folder right-click menus." `
     { (Test-Path "HKCR:\*\shell\TakeOwnership") -and (Test-Path "HKCR:\Directory\shell\TakeOwnership") } `
     {
         foreach ($p in @("HKCR:\*\shell\TakeOwnership", "HKCR:\Directory\shell\TakeOwnership")) {
-            New-Item -Path $p -Force | Out-Null; Set-ItemProperty -Path $p -Name "(Default)" -Value "Take Ownership"
-            Set-ItemProperty -Path $p -Name "HasLUAShield" -Value ""; New-Item -Path "$p\command" -Force | Out-Null
+            New-Item -Path $p -Force | Out-Null; Set-ItemProperty -LiteralPath $p -Name "(Default)" -Value "Take Ownership"
+            Set-ItemProperty -LiteralPath $p -Name "HasLUAShield" -Value ""; New-Item -Path "$p\command" -Force | Out-Null
         }
-        Set-ItemProperty -Path "HKCR:\*\shell\TakeOwnership\command" -Name "(Default)" -Value 'cmd.exe /c takeown /f "%1" && icacls "%1" /grant administrators:F'
-        Set-ItemProperty -Path "HKCR:\Directory\shell\TakeOwnership\command" -Name "(Default)" -Value 'cmd.exe /c takeown /f "%1" /r /d y && icacls "%1" /grant administrators:F /t'
+        Set-ItemProperty -LiteralPath "HKCR:\*\shell\TakeOwnership\command" -Name "(Default)" -Value 'cmd.exe /c takeown /f "%1" && icacls "%1" /grant *S-1-5-32-544:F'
+        Set-ItemProperty -LiteralPath "HKCR:\Directory\shell\TakeOwnership\command" -Name "(Default)" -Value 'cmd.exe /c takeown /f "%1" /r /d y && icacls "%1" /grant *S-1-5-32-544:F /t'
         Write-Log "Take Ownership context menu shortcut added." "Success"
     } `
     {
@@ -1841,7 +1938,8 @@ New-TweakCard $P_Hw $UI.Disk "SMART Disk Health" "Storage Health" "Audits physic
     }
 }
 New-TweakCard $P_Hw $UI.Ram "RAM Bank & Slot Audit" "Memory Specs" "Inspects physical RAM slots, module capacities, clock speeds, and manufacturers." {
-    $sticks = Get-CimInstance Win32_PhysicalMemory; $tot = [math]::Round(($sticks | Measure-Object -Property Capacity -Sum).Sum / 1GB, 2)
+    $sticks = @(Get-CimInstance Win32_PhysicalMemory)
+    $tot = [math]::Round(($sticks | Measure-Object -Property Capacity -Sum).Sum / 1GB, 2)
     Write-Log "Total Installed Memory: $tot GB across $($sticks.Count) slots:" "Success"
     foreach ($s in $sticks) {
         $gb = [math]::Round($s.Capacity / 1GB, 2)
@@ -1882,12 +1980,14 @@ New-TweakCard $P_Hw $UI.Shield "TPM 2.0 & Platform Security" "Security Hardware"
     Write-Log "Auditing TPM 2.0 & Platform Security..." "Exec"
     $tpm = Get-Tpm -ErrorAction SilentlyContinue
     if ($tpm) {
-        Write-Log "TPM Present: $($tpm.TpmPresent) | Ready: $($tpm.TpmReady) | Enabled: $($tpm.TpmEnabled)" (if ($tpm.TpmReady) { "Success" } else { "Warning" })
+        $tpmLevel = if ($tpm.TpmReady) { "Success" } else { "Warning" }
+        Write-Log "TPM Present: $($tpm.TpmPresent) | Ready: $($tpm.TpmReady) | Enabled: $($tpm.TpmEnabled)" $tpmLevel
         $tpmVer = (Get-CimInstance -Namespace "root\cimv2\Security\MicrosoftTpm" -ClassName Win32_Tpm -ErrorAction SilentlyContinue).SpecVersion
         if ($tpmVer) { Write-Log "TPM Spec Version: $tpmVer" "Info" }
     } else { Write-Log "TPM module not detected or query restricted." "Warning" }
     $sb = try { Confirm-SecureBootUEFI } catch { "Not Supported" }
-    Write-Log "UEFI Secure Boot Status: $sb" (if ($sb -eq $true) { "Success" } else { "Warning" })
+    $sbLevel = if ($sb -eq $true) { "Success" } else { "Warning" }
+    Write-Log "UEFI Secure Boot Status: $sb" $sbLevel
 }
 New-TweakCard $P_Hw $UI.Disk "DirectStorage BypassIO Audit" "Storage Architecture" "Inspects Windows 11 BypassIO status on System Drive (C:) for ultra-fast NVMe game loading." {
     Write-Log "Checking DirectStorage BypassIO storage pipeline on C:..." "Exec"
@@ -1909,17 +2009,23 @@ New-TweakCard $P_Apps $UI.Net "AdminWorks Release Page" "GitHub Releases" "Opens
 }
 New-TweakCard $P_Apps $UI.Apps "Install / Repair Winget" "Package Manager" "Downloads and forces the installation of the latest Microsoft App Installer (Winget)." {
     Write-Log "Downloading latest Winget MSIX Bundle from Microsoft..." "Warning"
-    $file = "$env:TEMP\winget.msixbundle"
+    $file = Join-Path $env:TEMP ("winget_" + [guid]::NewGuid().ToString("N") + ".msixbundle")
     try {
-        Invoke-WebRequest -Uri "https://github.com/microsoft/winget-cli/releases/latest/download/Microsoft.DesktopAppInstaller_8wekyb3d8bbwe.msixbundle" -OutFile $file -UseBasicParsing
+        [System.Net.ServicePointManager]::SecurityProtocol = [System.Net.ServicePointManager]::SecurityProtocol -bor [System.Net.SecurityProtocolType]::Tls12
+        Invoke-WebRequest -Uri "https://github.com/microsoft/winget-cli/releases/latest/download/Microsoft.DesktopAppInstaller_8wekyb3d8bbwe.msixbundle" -OutFile $file -UseBasicParsing -ErrorAction Stop
+        $sig = Get-AuthenticodeSignature -FilePath $file
+        if ($sig.Status -ne "Valid" -or ($sig.SignerCertificate.Subject -notlike "*Microsoft Corporation*")) {
+            throw "Downloaded Winget bundle failed Authenticode signature verification (Status: $($sig.Status))."
+        }
         Add-AppxPackage -Path $file -ForceUpdateFromAnyVersion -ErrorAction Stop
-        Write-Log "Winget successfully installed/repaired." "Success"
+        Write-Log "Winget signature verified and installed/repaired." "Success"
     } catch { Write-Log "Failed to install Winget: $($_.Exception.Message)" "Error" }
+    finally { if (Test-Path -LiteralPath $file) { Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue } }
 }
 New-TweakCard $P_Apps $UI.Refresh "Winget Upgrade All Apps" "Package Manager" "Runs winget upgrade --all with auto-accepted package agreements." {
     if (-not (Get-Command winget -ErrorAction SilentlyContinue)) { Write-Log "Winget is missing. Run 'Install / Repair Winget' first." "Error"; return }
     Write-Log "Scanning for package upgrades via Winget..." "Warning"
-    winget upgrade --all --include-unknown --accept-package-agreements --accept-source-agreements | ForEach-Object { if ($_.Trim()) { Write-Log $_ "Info" } }
+    winget upgrade --all --include-unknown --accept-package-agreements --accept-source-agreements | ForEach-Object { if (-not [string]::IsNullOrWhiteSpace($_)) { Write-Log $_ "Info" } }
     Write-Log "Winget package sync complete." "Success"
 }
 New-TweakCard $P_Apps $UI.Apps "Backup Installed Apps List" "Package Manager" "Exports list of all installed packages via Winget to desktop as JSON." {
@@ -1968,7 +2074,7 @@ New-TweakCard $P_Admin $UI.Shield "Create System Restore Point" "Safety Checkpoi
     Write-Log "Creating Windows System Restore Point..." "Exec"
     try {
         Enable-ComputerRestore -Drive "C:\" -ErrorAction SilentlyContinue
-        reg add "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\SystemRestore" /v SystemRestorePointCreationFrequency /t REG_DWORD /d 0 /f 2>$null | Out-Null
+        Set-RegistryValue "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\SystemRestore" "SystemRestorePointCreationFrequency" 0 "DWord"
         Checkpoint-Computer -Description "AdminWorks_Checkpoint" -RestorePointType "MODIFY_SETTINGS" -ErrorAction Stop
         Write-Log "Restore point created successfully." "Success"
     } catch { Write-Log "Restore Point Error: $($_.Exception.Message)" "Error" }
@@ -2016,49 +2122,115 @@ New-TweakCard $P_Admin $UI.Shield "Windows License Audit" "License Status" "Chec
     New-TweakCard $P_Admin $q.Icon $q.Name "Quick Launcher" $q.Desc $qlCode
 }
 
-New-TweakCard $P_Admin $UI.Admin "Export Tweak Profile" "Profile Manager" "Exports all current toggle tweak configurations to a JSON profile on Desktop." {
-    $desk = Get-UserDesktopPath
-    $outPath = Join-Path $desk "AdminWorks_Profile_$((Get-Date).ToString('yyyyMMdd_HHmmss')).json"
-    $profileData = @{}
-    foreach ($card in $script:AllCards) {
-        $toggle = $card.Panel.Controls | Where-Object { $_ -is [Win11ToggleSwitch] } | Select-Object -First 1
-        if ($toggle -and $toggle.Tag.CheckAction) {
-            $state = try { [bool](& $toggle.Tag.CheckAction) } catch { $false }
-            $profileData[$card.Title] = $state
-        }
+function New-UiCard ($CategoryPanel, $IconGlyph, $Title, $CategoryTag, $Desc, [scriptblock]$OnClick) {
+    $P = New-BaseCardPanel $CategoryPanel $CategoryTag $IconGlyph $Title $Desc $false
+    $Btn = New-Object Win11Button -Property @{
+        Text = "APPLY"; Size = New-Object System.Drawing.Size(88, 28); Location = New-Object System.Drawing.Point(218, 114)
+        Anchor = [System.Windows.Forms.AnchorStyles]"Bottom, Right"; CornerRadius = 5
+        IsAccent = $false; NormalBackColor = $script:Theme.SidebarActive; HoverBackColor = $script:Theme.Accent
+        NormalBorderColor = $script:Theme.CardBorder; HoverBorderColor = $script:Theme.AccentGlow
     }
-    $profileData | ConvertTo-Json -Depth 2 | Out-File -FilePath $outPath -Encoding UTF8
-    Write-Log "Tweak profile successfully exported to: $outPath" "Success"
+    $Btn.Font = New-Object System.Drawing.Font($GlobalFont, 7.5, [System.Drawing.FontStyle]::Bold)
+    $Btn.Add_Click(({ param($s, $e) & $OnClick $s }).GetNewClosure())
+    $P.Controls.Add($Btn); $CategoryPanel.Controls.Add($P)
+    $script:AllCards.Add([PSCustomObject]@{ Title = $Title; Category = $CategoryTag; Description = $Desc; Panel = $P })
 }
 
-New-TweakCard $P_Admin $UI.Refresh "Import Tweak Profile" "Profile Manager" "Scans Desktop for AdminWorks_Profile_*.json and synchronizes toggle states." {
-    $desk = Get-UserDesktopPath
-    $files = Get-ChildItem -Path $desk -Filter "AdminWorks_Profile_*.json" -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending
-    if (-not $files -or $files.Count -eq 0) {
-        Write-Log "No AdminWorks_Profile_*.json found on Desktop." "Warning"
+function Start-ProfileImportQueue ($Queue, $TriggerBtn) {
+    if ($Queue.Count -eq 0) {
+        Write-Log "Profile import complete." "Success"
+        if ($TriggerBtn -and -not $TriggerBtn.IsDisposed) {
+            $TriggerBtn.Enabled = $true
+            $TriggerBtn.Text = "DONE"
+            $TriggerBtn.NormalBackColor = $script:Theme.Success
+            $TriggerBtn.ForeColor = [System.Drawing.Color]::White
+        }
         return
     }
-    $targetFile = $files[0].FullName
-    Write-Log "Importing latest profile: $($files[0].Name)..." "Exec"
-    $json = Get-Content $targetFile -Raw | ConvertFrom-Json
-    foreach ($prop in $json.PSObject.Properties) {
-        $tTitle = $prop.Name
-        $desiredActive = [bool]$prop.Value
-        foreach ($tCard in $script:ToggleCards) {
+    $item = $Queue[0]
+    $remaining = @()
+    if ($Queue.Count -gt 1) { $remaining = @($Queue[1..($Queue.Count - 1)]) }
+    $code = if ($item.Desired) { $item.Meta.EnableCode } else { $item.Meta.DisableCode }
+    $stateLabel = if ($item.Desired) { "ENABLED" } else { "DISABLED" }
+    Write-Log "Applying profile: $($item.Title) -> $stateLabel" "Info"
+    $started = Invoke-AdminWorksAction $code $item.Meta.Control ({
+        param($ctrl, $ok)
+        if ($ok) {
+            $item.Meta.IsActive = $item.Desired
+            Update-ToggleStateVisual $ctrl $item.Desired
+        }
+        Start-ProfileImportQueue $remaining $TriggerBtn
+    }.GetNewClosure())
+    if (-not $started -and $TriggerBtn -and -not $TriggerBtn.IsDisposed) {
+        $TriggerBtn.Enabled = $true
+        $TriggerBtn.Text = "APPLY"
+        $TriggerBtn.NormalBackColor = $script:Theme.SidebarActive
+    }
+}
+
+New-UiCard $P_Admin $UI.Admin "Export Tweak Profile" "Profile Manager" "Exports all current toggle tweak configurations to a JSON profile on Desktop." {
+    param($Btn)
+    try {
+        if ($LogContainer.Height -le 40) { $LogContainer.Height = 180; $BtnToggleDrawer.Text = "COLLAPSE" }
+        $desk = Get-UserDesktopPath
+        $outPath = Join-Path $desk "AdminWorks_Profile_$((Get-Date).ToString('yyyyMMdd_HHmmss')).json"
+        $profileData = [ordered]@{}
+        foreach ($card in $script:AllCards) {
+            $toggle = $card.Panel.Controls | Where-Object { $_ -is [Win11ToggleSwitch] } | Select-Object -First 1
+            if ($toggle -and $toggle.Tag -and $toggle.Tag.CheckAction) {
+                $state = try { [bool](& $toggle.Tag.CheckAction) } catch { $false }
+                $profileData[$card.Title] = $state
+            }
+        }
+        $profileData | ConvertTo-Json -Depth 2 | Out-File -FilePath $outPath -Encoding UTF8
+        Write-Log "Tweak profile successfully exported to: $outPath" "Success"
+        $Btn.Text = "DONE"; $Btn.NormalBackColor = $script:Theme.Success; $Btn.ForeColor = [System.Drawing.Color]::White
+    } catch {
+        Write-Log "Profile export failed: $($_.Exception.Message)" "Error"
+        $Btn.Text = "ERROR"; $Btn.NormalBackColor = $script:Theme.Danger; $Btn.ForeColor = [System.Drawing.Color]::White
+    }
+}
+
+New-UiCard $P_Admin $UI.Refresh "Import Tweak Profile" "Profile Manager" "Scans Desktop for AdminWorks_Profile_*.json and synchronizes toggle states." {
+    param($Btn)
+    try {
+        if ($script:IsExecuting) {
+            [System.Windows.Forms.MessageBox]::Show($Form, "Another task is currently running ($script:CurrentRunningTask).`nPlease wait for it to complete.", "Operation in Progress", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+            return
+        }
+        if ($LogContainer.Height -le 40) { $LogContainer.Height = 180; $BtnToggleDrawer.Text = "COLLAPSE" }
+        $desk = Get-UserDesktopPath
+        $files = Get-ChildItem -Path $desk -Filter "AdminWorks_Profile_*.json" -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending
+        if (-not $files -or $files.Count -eq 0) {
+            Write-Log "No AdminWorks_Profile_*.json found on Desktop." "Warning"
+            return
+        }
+        $targetFile = $files[0].FullName
+        Write-Log "Importing latest profile: $($files[0].Name)..." "Exec"
+        $json = Get-Content -LiteralPath $targetFile -Raw | ConvertFrom-Json
+        $queue = @()
+        foreach ($prop in $json.PSObject.Properties) {
+            $tTitle = $prop.Name
+            $desiredActive = [bool]$prop.Value
             $cardObj = $script:AllCards | Where-Object { $_.Title -eq $tTitle } | Select-Object -First 1
             if ($cardObj) {
-                $ctrl = $tCard.Control
-                $curActive = $tCard.IsActive
-                if ($curActive -ne $desiredActive) {
-                    $code = if ($desiredActive) { $tCard.EnableCode } else { $tCard.DisableCode }
-                    $tCard.IsActive = $desiredActive
-                    Invoke-AdminWorksAction $code $ctrl { param($c) Update-ToggleStateVisual $c $desiredActive }
-                    Write-Log "Applied profile: $tTitle -> $(if ($desiredActive) {'ENABLED'} else {'DISABLED'})" "Info"
+                $toggle = $cardObj.Panel.Controls | Where-Object { $_ -is [Win11ToggleSwitch] } | Select-Object -First 1
+                if ($toggle -and $toggle.Tag -and $toggle.Tag.IsActive -ne $desiredActive) {
+                    $queue += [PSCustomObject]@{ Title = $tTitle; Meta = $toggle.Tag; Desired = $desiredActive }
                 }
             }
         }
+        if ($queue.Count -eq 0) {
+            Write-Log "All toggles already match profile state." "Success"
+            $Btn.Text = "DONE"; $Btn.NormalBackColor = $script:Theme.Success; $Btn.ForeColor = [System.Drawing.Color]::White
+            return
+        }
+        $Btn.Enabled = $false; $Btn.Text = "RUNNING..."; $Btn.NormalBackColor = $script:Theme.Warning; $Btn.ForeColor = [System.Drawing.Color]::Black
+        Start-ProfileImportQueue $queue $Btn
+    } catch {
+        Write-Log "Profile import failed: $($_.Exception.Message)" "Error"
+        $Btn.Enabled = $true; $Btn.Text = "ERROR"; $Btn.NormalBackColor = $script:Theme.Danger; $Btn.ForeColor = [System.Drawing.Color]::White
     }
-    Write-Log "Profile import complete." "Success"
 }
 
 New-TweakCard $P_Admin $UI.Shield "Defender Quick Scan" "Antivirus" "Updates threat intelligence signatures and launches a Windows Defender scan." {
@@ -2124,7 +2296,7 @@ $TelemetryTimer.Add_Tick({
             }
         }
         $c = Get-PSDrive C -ErrorAction SilentlyContinue
-        if ($c -and $c.Used -ne $null -and $c.Free -ne $null) {
+        if ($c -and $null -ne $c.Used -and $null -ne $c.Free) {
             $freeGB = [math]::Round([double]$c.Free / 1GB, 1)
             $totGB  = [math]::Round(([double]$c.Used + [double]$c.Free) / 1GB, 1)
             $StatDisk.Text = "$freeGB GB Free ($totGB GB)"
@@ -2135,15 +2307,23 @@ $TelemetryTimer.Add_Tick({
                 $StatDisk.Meter.FillColor = if ($diskPct -gt 90) { $script:Theme.Danger } else { $script:Theme.Success }
             }
         }
-        $uptime = [TimeSpan]::FromMilliseconds([Environment]::TickCount64)
-        $StatUp.Text = "$($uptime.Days)d $($uptime.Hours)h $($uptime.Minutes)m"
+        if (-not $script:LastBootTime) {
+            $script:LastBootTime = try { (Get-CimInstance Win32_OperatingSystem -ErrorAction Stop).LastBootUpTime } catch { $null }
+        }
+        if ($script:LastBootTime) {
+            $uptime = (Get-Date) - $script:LastBootTime
+            $StatUp.Text = "$($uptime.Days)d $($uptime.Hours)h $($uptime.Minutes)m"
+        }
     } catch {}
 })
+
+$script:UpdateCheckTimer = $null
 
 $Form.Add_FormClosing({
     param($s, $e)
     if ($script:IsExecuting) {
         $res = [System.Windows.Forms.MessageBox]::Show(
+            $Form,
             "A system task ($script:CurrentRunningTask) is currently running.`n`nClosing AdminWorks now may interrupt system changes. Exit anyway?",
             "Task in Progress",
             [System.Windows.Forms.MessageBoxButtons]::YesNo,
@@ -2155,6 +2335,16 @@ $Form.Add_FormClosing({
         }
     }
     $TelemetryTimer.Stop(); $TelemetryTimer.Dispose()
+    if ($script:UpdateCheckTimer) {
+        try {
+            $st = $script:UpdateCheckTimer.Tag
+            $script:UpdateCheckTimer.Stop(); $script:UpdateCheckTimer.Dispose()
+            if ($st -and $st.PS) { $st.PS.Dispose() }
+            if ($st -and $st.RS) { $st.RS.Close(); $st.RS.Dispose() }
+        } catch {}
+        $script:UpdateCheckTimer = $null
+    }
+    if ($UpTip) { try { $UpTip.Dispose() } catch {} }
     if ($script:CpuCounter) { $script:CpuCounter.Dispose() }
 })
 
@@ -2162,7 +2352,11 @@ function Start-UpdateCheckAsync {
     $asyncPS = [powershell]::Create().AddScript({
         param($CurrentVer, $Repo)
         try {
-            [System.Net.ServicePointManager]::SecurityProtocol = [System.Net.SecurityProtocolType]::Tls12 -bor [System.Net.SecurityProtocolType]::Tls13
+            $proto = [System.Net.ServicePointManager]::SecurityProtocol -bor [System.Net.SecurityProtocolType]::Tls12
+            if ([Enum]::GetNames([System.Net.SecurityProtocolType]) -contains "Tls13") {
+                $proto = $proto -bor [System.Net.SecurityProtocolType]::Tls13
+            }
+            [System.Net.ServicePointManager]::SecurityProtocol = $proto
             $headers = @{ "User-Agent" = "AdminWorks-AutoUpdater" }
             $latest = Invoke-RestMethod -Uri "https://api.github.com/repos/$Repo/releases/latest" -Headers $headers -TimeoutSec 5 -ErrorAction Stop
             if ($latest -and $latest.tag_name) {
@@ -2171,7 +2365,13 @@ function Start-UpdateCheckAsync {
                 $cleanCurNum = ($CurrentVer -replace '^[^\d]*', '') -replace '[^\d\.]', ''
                 $vLatest = try { [version]$cleanTagNum } catch { [version]'0.0' }
                 $vCur    = try { [version]$cleanCurNum } catch { [version]'0.0' }
-                if ($vLatest -gt $vCur) {
+                # Compare Major.Minor when local version has no build component (e.g., 6.1 vs v6.1.71)
+                $hasNewer = if ($vCur.Build -lt 0) {
+                    ([version]"$($vLatest.Major).$($vLatest.Minor)") -gt ([version]"$($vCur.Major).$($vCur.Minor)")
+                } else {
+                    $vLatest -gt $vCur
+                }
+                if ($hasNewer) {
                     return @{ Available = $true; Tag = $latestTag; Url = $latest.html_url }
                 }
             }
@@ -2185,6 +2385,7 @@ function Start-UpdateCheckAsync {
     $handle = $asyncPS.BeginInvoke()
     $checkTimer = New-Object System.Windows.Forms.Timer -Property @{Interval = 1000}
     $checkTimer.Tag = @{ PS = $asyncPS; RS = $asyncRS; Handle = $handle }
+    $script:UpdateCheckTimer = $checkTimer
     $checkTimer.Add_Tick({
         $st = $this.Tag
         if ($st.Handle.IsCompleted) {
@@ -2192,7 +2393,7 @@ function Start-UpdateCheckAsync {
                 $res = $st.PS.EndInvoke($st.Handle)
                 if ($res -and $res[0].Available) {
                     $newTag = $res[0].Tag
-                    if ($Form -and -not $Form.IsDisposed) {
+                    if ($Form -and -not $Form.IsDisposed -and $Form.IsHandleCreated) {
                         [void]$Form.BeginInvoke([System.Action]{
                             $badgeText = if ($newTag.Length -le 7) { $newTag } else { "UPDATE" }
                             if ($BadgePro) { $BadgePro.Visible = $false }
@@ -2206,6 +2407,7 @@ function Start-UpdateCheckAsync {
             } catch {}
             try { $st.PS.Dispose() } catch {}
             try { $st.RS.Close(); $st.RS.Dispose() } catch {}
+            $script:UpdateCheckTimer = $null
             $this.Stop(); $this.Dispose()
         }
     })
