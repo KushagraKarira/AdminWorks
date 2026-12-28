@@ -38,3 +38,14 @@
 #*.[pP][oO][tT][mM]
 #*.[pP][pP][sS]
 #*.[pP][pP][sS][mM]
+
+# .NET / Visual Studio build outputs
+**/bin/
+**/obj/
+.vs/
+*.user
+*.suo
+*.exe
+*.exe.sha256
+*.ps1.sha256
+

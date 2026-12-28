@@ -1,4 +1,4 @@
-name: Compile PowerShell to EXE & Auto-Release
+name: Build C# Release & Auto-Release
 
 on:
   push:
@@ -23,7 +23,12 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Validate AdminWorks.ps1 Syntax
+      - name: Setup .NET SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Validate Legacy AdminWorks.ps1 Syntax
         shell: powershell
         run: |
           $tokens = $null
@@ -37,23 +42,15 @@ jobs:
               $errors | ForEach-Object { Write-Error "$($_.Extent.StartLineNumber):$($_.Extent.StartColumnNumber) - $($_.Message)" }
               throw "PowerShell syntax validation failed with $($errors.Count) error(s)."
           }
-          Write-Host "PowerShell syntax validation passed (0 errors)."
+          Write-Host "Legacy AdminWorks.ps1 syntax validation passed (0 errors)."
 
-      - name: Prepare PowerShell & Install PS2EXE
-        shell: powershell
-        run: |
-          [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-          Set-PSRepository -Name "PSGallery" -InstallationPolicy Trusted
-          Install-Module -Name ps2exe -Force -Scope CurrentUser -AcceptLicense -SkipPublisherCheck
-
-      - name: Compile AdminWorks.ps1 to EXE
+      - name: Build Native C# WinForms EXE (net48, x64)
         id: compile
         shell: powershell
         run: |
-          # Synchronize version directly from $script:AppVersion in AdminWorks.ps1
-          $scriptContent = Get-Content ".\AdminWorks.ps1" -Raw
-          $baseVer = "6.1"
-          if ($scriptContent -match '\$script:AppVersion\s*=\s*"(\d+\.\d+)"') {
+          $programContent = Get-Content ".\src\AdminWorks\Program.cs" -Raw
+          $baseVer = "7.0"
+          if ($programContent -match 'AppVersion\s*=\s*"(\d+\.\d+)"') {
               $baseVer = $matches[1]
           }
 
@@ -64,36 +61,26 @@ jobs:
 
           Write-Host "Synchronized Version: $baseVer | Tag: $tagVer | PE Version: $fileVer"
 
-          # Export variables to GITHUB_ENV without UTF-8 BOM (PS 5.1 adds BOM with -Encoding utf8)
           "APP_VERSION=$baseVer" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding ascii
           "TAG_NAME=$tagVer" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding ascii
           "RELEASE_NAME=$releaseTitle" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding ascii
 
-          $ps2exeParams = @{
-              InputFile    = ".\AdminWorks.ps1"
-              OutputFile   = ".\AdminWorks.exe"
-              NoConsole    = $true
-              x64          = $true
-              DPIAware     = $true
-              SupportOS    = $true
-              RequireAdmin = $true
-              Title        = "AdminWorks Pro"
-              Product      = "AdminWorks Enterprise Suite"
-              Description  = "Enterprise Windows Administration & Optimization Suite"
-              Company      = "Kushagra Karira"
-              Copyright    = "Copyright (c) 2026 Kushagra Karira"
-              Version      = $fileVer
+          dotnet build ".\AdminWorks.sln" -c Release `
+              -p:Platform=x64 `
+              -p:Version="$baseVer.$buildNum" `
+              -p:AssemblyVersion="$fileVer" `
+              -p:FileVersion="$fileVer"
+
+          if ($LASTEXITCODE -ne 0) {
+              throw "dotnet build failed with exit code $LASTEXITCODE."
           }
 
-          if (Test-Path ".\app.ico") {
-              $ps2exeParams["IconFile"] = ".\app.ico"
+          $builtExe = ".\src\AdminWorks\bin\x64\Release\net48\AdminWorks.exe"
+          if (-not (Test-Path $builtExe) -or (Get-Item $builtExe).Length -lt 10000) {
+              throw "Build failed: AdminWorks.exe is missing or invalid."
           }
-
-          Invoke-PS2EXE @ps2exeParams
-
-          if (-not (Test-Path ".\AdminWorks.exe") -or (Get-Item ".\AdminWorks.exe").Length -lt 10000) {
-              throw "Compilation failed: AdminWorks.exe is missing or invalid."
-          }
+          Copy-Item -LiteralPath $builtExe -Destination ".\AdminWorks.exe" -Force
+          Write-Host "Compiled AdminWorks.exe ($((Get-Item '.\AdminWorks.exe').Length) bytes)"
 
       - name: Sign Executable (Optional Authenticode)
         id: sign
@@ -158,7 +145,6 @@ jobs:
             ./AdminWorks.exe
             ./AdminWorks.ps1
 
-      # Publish GitHub Release using action-gh-release@v3 (Node 24)
       - name: Publish GitHub Release
         if: github.event_name != 'pull_request'
         uses: softprops/action-gh-release@v3
@@ -167,15 +153,15 @@ jobs:
           name: ${{ env.RELEASE_NAME }}
           body: |
             ### AdminWorks Enterprise Suite v${{ env.APP_VERSION }} (Build ${{ github.run_number }})
-            Automated production build of **AdminWorks Pro**.
+            Native **C# / .NET Framework 4.8** build of **AdminWorks Pro** (no longer packaged with `ps2exe`).
 
-            - **Executable**: `AdminWorks.exe` (x64, DPI-aware, Elevated, Authenticode signed: `${{ env.IS_SIGNED }}`)
-            - **Auditable Source Script**: `AdminWorks.ps1` (recommended if Windows Defender/SmartScreen flags unsigned `ps2exe` builds)
+            - **Executable**: `AdminWorks.exe` (x64, native WinForms net48, PerMonitorV2 DPI-aware, Elevated, Authenticode signed: `${{ env.IS_SIGNED }}`)
+            - **Legacy Script**: `AdminWorks.ps1` (preserved for reference/auditing)
             - **Software Version**: v${{ env.APP_VERSION }} (Build ${{ github.run_number }})
             - **Integrity**: Verified with SHA-256 (`AdminWorks.exe.sha256`, `AdminWorks.ps1.sha256`) and GitHub Build Provenance Attestation
 
-            > **Why might Windows warn about `AdminWorks.exe`?**
-            > Unsigned executables packaged with `ps2exe` frequently trigger false-positive heuristics in Microsoft Defender / SmartScreen (`Wacatac`, `Ps2exe`, or "Unknown Publisher"). You can verify this build with `gh attestation verify AdminWorks.exe --owner KushagraKarira`, check the SHA-256 hash, or run the plain `AdminWorks.ps1` script directly as Administrator.
+            > **Note on Windows SmartScreen:** If this release is unsigned (`Authenticode signed: false`), Windows SmartScreen may still show "Unknown Publisher" until the binary builds reputation or a code-signing certificate is configured. Verify this release with:
+            > `gh attestation verify AdminWorks.exe --owner KushagraKarira`
           files: |
             .\AdminWorks.exe
             .\AdminWorks.exe.sha256
