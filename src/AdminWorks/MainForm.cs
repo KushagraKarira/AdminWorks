@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Linq;
@@ -19,19 +18,10 @@ namespace AdminWorks
 {
     internal sealed class MainForm : AdminWorksForm
     {
-        private sealed class SidebarEntry
-        {
-            public Panel Panel;
-            public Panel Indicator;
-            public Label Icon;
-            public Label Text;
-            public Label Badge;
-        }
-
         private sealed class CardEntry
         {
             public CardDef Def;
-            public Panel Panel;
+            public Win11CardPanel Panel;
             public Win11ToggleSwitch Toggle;
             public bool IsActive;
         }
@@ -40,32 +30,39 @@ namespace AdminWorks
         private readonly List<TabDef> _tabs;
         private readonly List<CardEntry> _allCards = new List<CardEntry>();
         private readonly Dictionary<string, FlowLayoutPanel> _categoryPanels = new Dictionary<string, FlowLayoutPanel>();
-        private readonly Dictionary<string, SidebarEntry> _sidebarItems = new Dictionary<string, SidebarEntry>();
+        private readonly Dictionary<string, Win11NavItem> _navItems = new Dictionary<string, Win11NavItem>();
+        private readonly HashSet<string> _builtTabIds = new HashSet<string>();
 
-        private readonly Panel _searchPill;
-        private readonly TextBox _searchBox;
-        private readonly Label _searchCountLbl;
+        private readonly Label _titleLbl;
         private readonly Label _badgePro;
         private readonly Label _updateBadge;
+        private readonly Label _sysBadge;
+        private readonly Panel _searchPill;
+        private readonly Panel _searchInputHost;
+        private readonly TextBox _searchBox;
+        private readonly Label _searchCountLbl;
         private readonly ToolTip _upTip = new ToolTip();
 
         private readonly Panel _logContainer;
+        private readonly Label _termStatus;
         private readonly RichTextBox _logBox;
         private readonly Win11Button _btnToggleDrawer;
         private readonly Panel _viewContainer;
-        private readonly Panel _sidebar;
+        private readonly Panel _sidebarList;
 
-        private readonly Label _statCpu;
-        private readonly Win11ProgressBar _meterCpu;
-        private readonly Label _statRam;
-        private readonly Win11ProgressBar _meterRam;
-        private readonly Label _statDisk;
-        private readonly Win11ProgressBar _meterDisk;
-        private readonly Label _statUp;
+        private readonly Win11StatCard _statCpu;
+        private readonly Win11StatCard _statRam;
+        private readonly Win11StatCard _statDisk;
+        private readonly Win11StatCard _statUp;
 
         private readonly Timer _telemetryTimer;
-        private readonly PerformanceCounter _cpuCounter;
-        private DateTime? _lastBootTime;
+        private ulong _prevIdle;
+        private ulong _prevKernel;
+        private ulong _prevUser;
+        private bool _hasCpuBaseline;
+
+        private readonly string _osCaption;
+        private readonly string _sysDriveRoot;
 
         private string _currentTabId = "Maint";
         private bool _isExecuting;
@@ -79,12 +76,19 @@ namespace AdminWorks
             _osBuild = osBuild;
             _tabs = ActionCatalog.BuildTabs();
             _actionContext = new ActionContext(WriteLog, ConfirmUserAction, ExportProfile, ImportProfile);
+            _sysDriveRoot = SystemHelpers.GetSystemDriveRoot();
+
+            string productName = SystemHelpers.GetRegValue(RegistryHive.LocalMachine, @"SOFTWARE\Microsoft\Windows NT\CurrentVersion", "ProductName")?.ToString();
+            _osCaption = string.IsNullOrEmpty(productName) || productName.IndexOf("Windows 10", StringComparison.OrdinalIgnoreCase) >= 0
+                ? $"Windows 11 (Build {_osBuild})"
+                : productName;
 
             var area = Screen.PrimaryScreen.WorkingArea;
-            int initW = Math.Max(1024, Math.Min(2200, (int)(area.Width * 0.85)));
-            int initH = Math.Max(680, Math.Min(1400, (int)(area.Height * 0.85)));
+            int initW = Math.Max(1040, Math.Min(1920, (int)(area.Width * 0.82)));
+            int initH = Math.Max(680, Math.Min(1200, (int)(area.Height * 0.84)));
 
-            Text = "ADMINWORKS PRO - WINDOWS 11";
+            AutoScaleMode = AutoScaleMode.None;
+            Text = "AdminWorks Pro";
             Size = new Size(initW, initH);
             MinimumSize = new Size(920, 620);
             StartPosition = FormStartPosition.CenterScreen;
@@ -97,167 +101,148 @@ namespace AdminWorks
             SuspendLayout();
             ApplyDwmAttributes();
 
-            // Header
-            var header = new Panel { Dock = DockStyle.Top, Height = 64, BackColor = Theme.Header };
-            header.Paint += (_, e) =>
-            {
-                using (var pen = new Pen(Theme.CardBorder, 1))
-                    e.Graphics.DrawLine(pen, 0, header.Height - 1, header.Width, header.Height - 1);
-            };
+            // Capture initial CPU times immediately (0.005ms kernel32 call — zero PerformanceCounter lag!)
+            SampleCpuBaseline();
+
+            // ---- Native Windows 11 Title Bar / Header (48px) ----
+            var header = new Panel { Dock = DockStyle.Top, Height = 48, BackColor = Theme.Header };
             HeaderControl = header;
 
-            var brandPanel = new Panel { Dock = DockStyle.Left, Width = 265, BackColor = Theme.Header };
+            // Right: native caption buttons (flush top-right, 46x32, Win11 #C42B1C close red)
+            var ctrlBox = new Panel { Dock = DockStyle.Right, Width = 138, BackColor = Theme.Header };
+            var btnMin = CreateCaptionBtn(ctrlBox, Icons.Minimize, 0, Theme.SidebarActive, (_, __) => WindowState = FormWindowState.Minimized);
+            var btnMax = CreateCaptionBtn(ctrlBox, Icons.Maximize, 46, Theme.SidebarActive, (_, __) =>
+                WindowState = WindowState == FormWindowState.Maximized ? FormWindowState.Normal : FormWindowState.Maximized);
+            var btnClose = CreateCaptionBtn(ctrlBox, Icons.Close, 92, Theme.Danger, (_, __) => Close());
+            ClientSizeChanged += (_, __) => btnMax.Text = WindowState == FormWindowState.Maximized ? Icons.Restore : Icons.Maximize;
+
+            // Brand area (left, matches sidebar width)
+            var brandPanel = new Panel { Dock = DockStyle.Left, Width = 248, BackColor = Theme.Header };
             var logoIcon = new Label
             {
                 Text = Icons.Bolt,
-                Location = new Point(14, 14),
-                Size = new Size(26, 26),
-                ForeColor = Theme.AccentGlow,
-                Font = new Font(Theme.IconFont, 14, FontStyle.Regular),
+                Location = new Point(16, 12),
+                Size = new Size(22, 24),
+                ForeColor = Theme.Accent,
+                Font = Theme.IconLogoFont,
+                TextAlign = ContentAlignment.MiddleCenter,
+                BackColor = Theme.Header,
                 UseMnemonic = false
             };
-            var titleLbl = new Label
+            _titleLbl = new Label
             {
-                Text = "ADMINWORKS",
-                Location = new Point(44, 12),
+                Text = "AdminWorks",
+                Location = new Point(44, 13),
                 AutoSize = true,
                 ForeColor = Theme.TextMain,
-                Font = new Font(Theme.GlobalFont, 12, FontStyle.Bold),
+                Font = Theme.BrandFont,
+                BackColor = Theme.Header,
                 UseMnemonic = false
             };
             _badgePro = new Label
             {
                 Text = $"v{Program.AppVersion}",
-                Location = new Point(168, 14),
-                Size = new Size(42, 17),
-                BackColor = Color.FromArgb(26, 34, 48),
-                ForeColor = Theme.AccentGlow,
-                Font = new Font(Theme.GlobalFont, 7, FontStyle.Bold),
+                Size = new Size(36, 18),
+                BackColor = Theme.AccentSoft,
+                ForeColor = Theme.Accent,
+                Font = Theme.BadgeFont,
                 TextAlign = ContentAlignment.MiddleCenter,
                 UseMnemonic = false
             };
-            _badgePro.Paint += (_, e) =>
-            {
-                using (var pen = new Pen(Theme.CardBorder, 1))
-                    e.Graphics.DrawRectangle(pen, 0, 0, _badgePro.Width - 1, _badgePro.Height - 1);
-            };
-
-            var titleSub = new Label
-            {
-                Text = $"Windows 11  {Icons.Bullet}  Kushagra Karira",
-                Location = new Point(44, 35),
-                Size = new Size(215, 18),
-                ForeColor = Theme.TextMuted,
-                Font = new Font(Theme.GlobalFontText, 7.5f, FontStyle.Bold),
-                Cursor = Cursors.Hand,
-                UseMnemonic = false,
-                AutoSize = false,
-                TextAlign = ContentAlignment.MiddleLeft
-            };
-            titleSub.Click += (_, __) => SystemHelpers.ShellOpen(Program.ReleasesUrl);
-            titleSub.MouseEnter += (_, __) => titleSub.ForeColor = Theme.AccentGlow;
-            titleSub.MouseLeave += (_, __) => titleSub.ForeColor = Theme.TextMuted;
-
             _updateBadge = new Label
             {
-                Text = "UPDATE",
-                Location = new Point(168, 14),
-                Size = new Size(68, 17),
-                BackColor = Color.FromArgb(16, 45, 32),
+                Text = "Update",
+                Size = new Size(64, 18),
+                BackColor = Theme.SuccessSoft,
                 ForeColor = Theme.Success,
-                Font = new Font(Theme.GlobalFont, 7, FontStyle.Bold),
+                Font = Theme.BadgeFont,
                 TextAlign = ContentAlignment.MiddleCenter,
                 Cursor = Cursors.Hand,
                 Visible = false,
                 UseMnemonic = false
             };
-            _updateBadge.Paint += (_, e) =>
-            {
-                using (var pen = new Pen(Theme.Success, 1))
-                    e.Graphics.DrawRectangle(pen, 0, 0, _updateBadge.Width - 1, _updateBadge.Height - 1);
-            };
-            _updateBadge.MouseEnter += (_, __) => { _updateBadge.BackColor = Theme.Success; _updateBadge.ForeColor = Color.White; };
-            _updateBadge.MouseLeave += (_, __) => { _updateBadge.BackColor = Color.FromArgb(16, 45, 32); _updateBadge.ForeColor = Theme.Success; };
+            _updateBadge.MouseEnter += (_, __) => { _updateBadge.BackColor = Theme.Success; _updateBadge.ForeColor = Color.Black; };
+            _updateBadge.MouseLeave += (_, __) => { _updateBadge.BackColor = Theme.SuccessSoft; _updateBadge.ForeColor = Theme.Success; };
             _updateBadge.Click += (_, __) =>
             {
                 WriteLog("Navigating to AdminWorks GitHub Releases...", LogLevel.Exec);
                 SystemHelpers.ShellOpen(Program.ReleasesUrl);
-                _updateBadge.Text = "OPENED";
-                _updateBadge.BackColor = Theme.Success;
-                _updateBadge.ForeColor = Color.White;
+                _updateBadge.Text = "Opened";
             };
-            brandPanel.Controls.AddRange(new Control[] { logoIcon, titleLbl, _badgePro, titleSub, _updateBadge });
-
-            var rightHeader = new Panel { Dock = DockStyle.Right, Width = 440, BackColor = Theme.Header };
-            var ctrlBox = new Panel { Dock = DockStyle.Right, Width = 135, BackColor = Theme.Header };
-            rightHeader.Controls.Add(ctrlBox);
-
-            var btnClose = CreateWindowBtn(ctrlBox, Icons.Close, 88, Theme.Danger, (_, __) => Close());
-            var btnMax = CreateWindowBtn(ctrlBox, Icons.Maximize, 44, Theme.CardHover, (_, __) =>
-                WindowState = WindowState == FormWindowState.Maximized ? FormWindowState.Normal : FormWindowState.Maximized);
-            var btnMin = CreateWindowBtn(ctrlBox, Icons.Minimize, 2, Theme.CardHover, (_, __) =>
-                WindowState = FormWindowState.Minimized);
-
-            MaximizeButton = btnMax;
-            MinimizeButton = btnMin;
-            CloseButton = btnClose;
-            TitleSub = titleSub;
-            UpdateBadge = _updateBadge;
-            CloseHoverColor = Theme.Danger;
-            ButtonHoverColor = Theme.CardHover;
-            TextMutedColor = Theme.TextMuted;
-
-            ClientSizeChanged += (_, __) =>
-                btnMax.Text = WindowState == FormWindowState.Maximized ? Icons.Restore : Icons.Maximize;
-
-            var searchWrapper = new Panel { Dock = DockStyle.Fill, Padding = new Padding(6, 16, 12, 16), BackColor = Theme.Header };
-            _searchPill = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Sidebar };
-            _searchBox = new TextBox
+            brandPanel.Controls.AddRange(new Control[] { logoIcon, _titleLbl, _badgePro, _updateBadge });
+            brandPanel.Layout += (_, __) =>
             {
-                BorderStyle = BorderStyle.None,
-                BackColor = Theme.Sidebar,
-                ForeColor = Theme.TextSubtle,
-                Font = new Font(Theme.GlobalFont, 9),
-                Location = new Point(30, 8),
-                Width = 250,
-                Text = Theme.SearchPlaceholder,
-                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
+                int badgeX = _titleLbl.Right + 8;
+                int badgeY = _titleLbl.Top + ((_titleLbl.Height - _badgePro.Height) / 2);
+                _badgePro.Location = new Point(badgeX, badgeY);
+                _updateBadge.Location = new Point(badgeX, badgeY);
             };
+
+            // Center bar: AutoSuggestBox search pill + subtle system info label
+            var centerHeader = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Header, Padding = new Padding(12, 8, 12, 8) };
+
+            _searchPill = new Panel { Dock = DockStyle.Left, Width = 310, BackColor = Theme.TextBoxBg };
             var searchIconLbl = new Label
             {
                 Text = Icons.Search,
-                Location = new Point(8, 7),
-                Size = new Size(20, 20),
+                Dock = DockStyle.Right,
+                Width = 30,
                 ForeColor = Theme.TextSubtle,
-                Font = new Font(Theme.IconFont, 9),
+                Font = Theme.IconSearchFont,
+                TextAlign = ContentAlignment.MiddleCenter,
+                BackColor = Color.Transparent,
                 UseMnemonic = false
             };
             _searchCountLbl = new Label
             {
                 Text = "",
-                Location = new Point(206, 7),
-                Size = new Size(70, 16),
-                ForeColor = Theme.AccentGlow,
-                Font = new Font(Theme.GlobalFont, 7, FontStyle.Bold),
-                BackColor = Theme.Sidebar,
+                Dock = DockStyle.Right,
+                Width = 58,
+                ForeColor = Theme.Accent,
+                Font = Theme.BadgeFont,
                 TextAlign = ContentAlignment.MiddleRight,
-                Anchor = AnchorStyles.Top | AnchorStyles.Right,
+                BackColor = Color.Transparent,
                 Visible = false,
                 UseMnemonic = false
             };
+            _searchInputHost = new Panel { Dock = DockStyle.Fill, Padding = new Padding(10, 0, 2, 0), BackColor = Color.Transparent };
+            _searchBox = new TextBox
+            {
+                BorderStyle = BorderStyle.None,
+                BackColor = Theme.TextBoxBg,
+                ForeColor = Theme.TextSubtle,
+                Font = Theme.SearchFont,
+                Width = 200,
+                Text = Theme.SearchPlaceholder
+            };
+            _searchInputHost.Controls.Add(_searchBox);
+            _searchInputHost.Layout += (_, __) =>
+            {
+                _searchBox.Left = _searchInputHost.Padding.Left;
+                _searchBox.Width = Math.Max(40, _searchInputHost.ClientSize.Width - _searchInputHost.Padding.Horizontal);
+                _searchBox.Top = Math.Max(0, (_searchInputHost.ClientSize.Height - _searchBox.PreferredHeight) / 2);
+            };
             _searchPill.Paint += (_, e) =>
             {
-                bool focused = _searchBox.Focused || (!string.Equals(_searchBox.Text, Theme.SearchPlaceholder, StringComparison.Ordinal) && !string.IsNullOrWhiteSpace(_searchBox.Text));
-                using (var pen = new Pen(focused ? Theme.AccentGlow : Theme.CardBorder, 1))
-                    e.Graphics.DrawRectangle(pen, 0, 0, _searchPill.Width - 1, _searchPill.Height - 1);
-                if (focused)
+                bool active = _searchBox.Focused || IsSearchActive();
+                Color bg = active ? Theme.TextBoxFocusBg : Theme.TextBoxBg;
+                Color border = active ? Theme.ControlBorder : Theme.CardBorder;
+                e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                var rect = new RectangleF(0.5f, 0.5f, _searchPill.Width - 2f, _searchPill.Height - 2f);
+                using (var path = DrawHelpers.CreateRoundedPath(rect, 4f))
                 {
-                    using (var accentPen = new Pen(Theme.Accent, 2))
-                        e.Graphics.DrawLine(accentPen, 1, _searchPill.Height - 1, _searchPill.Width - 2, _searchPill.Height - 1);
+                    using (var b = new SolidBrush(bg)) e.Graphics.FillPath(b, path);
+                    using (var p = new Pen(border, 1f)) e.Graphics.DrawPath(p, path);
+                }
+                if (active)
+                {
+                    using (var ap = new Pen(Theme.Accent, 2f))
+                        e.Graphics.DrawLine(ap, 3, _searchPill.Height - 2, _searchPill.Width - 4, _searchPill.Height - 2);
                 }
             };
             _searchBox.GotFocus += (_, __) =>
             {
+                _searchBox.BackColor = Theme.TextBoxFocusBg;
                 if (_searchBox.Text == Theme.SearchPlaceholder)
                 {
                     _searchBox.Text = "";
@@ -267,6 +252,8 @@ namespace AdminWorks
             };
             _searchBox.LostFocus += (_, __) =>
             {
+                bool stillActive = IsSearchActive();
+                _searchBox.BackColor = stillActive ? Theme.TextBoxFocusBg : Theme.TextBoxBg;
                 if (string.IsNullOrWhiteSpace(_searchBox.Text))
                 {
                     _searchBox.Text = Theme.SearchPlaceholder;
@@ -276,79 +263,92 @@ namespace AdminWorks
             };
             _searchBox.KeyDown += (_, e) =>
             {
-                if (e.KeyCode == Keys.Escape)
-                {
-                    ResetSearch();
-                    e.SuppressKeyPress = true;
-                }
+                if (e.KeyCode == Keys.Escape) { ResetSearch(); e.SuppressKeyPress = true; }
             };
             _searchBox.TextChanged += (_, __) => ApplySearchFilter();
-            _searchPill.Controls.AddRange(new Control[] { searchIconLbl, _searchBox, _searchCountLbl });
-            searchWrapper.Controls.Add(_searchPill);
-            rightHeader.Controls.Add(searchWrapper);
-            SearchPill = _searchPill;
+            _searchPill.Controls.Add(_searchInputHost);
+            _searchPill.Controls.Add(_searchCountLbl);
+            _searchPill.Controls.Add(searchIconLbl);
 
-            var centerPanel = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Header, Padding = new Padding(12, 0, 12, 0) };
-            string osCaption = SystemHelpers.GetRegValue(RegistryHive.LocalMachine, @"SOFTWARE\Microsoft\Windows NT\CurrentVersion", "ProductName")?.ToString();
-            if (string.IsNullOrEmpty(osCaption) || osCaption.IndexOf("Windows 10", StringComparison.OrdinalIgnoreCase) >= 0)
-                osCaption = $"Windows 11 (Build {_osBuild})";
-            string localIp = GetLocalIp();
-            var sysBadge = new Label
+            _sysBadge = new Label
             {
-                Text = $"{Environment.MachineName}  {Icons.Bullet}  IP: {localIp}  {Icons.Bullet}  {osCaption}",
+                Text = $"{Environment.MachineName}  {Icons.Bullet}  {_osCaption}",
                 Dock = DockStyle.Fill,
-                TextAlign = ContentAlignment.MiddleCenter,
-                ForeColor = Theme.TextMuted,
-                Font = new Font(Theme.GlobalFont, 8.5f),
+                TextAlign = ContentAlignment.MiddleRight,
+                Padding = new Padding(12, 0, 12, 0),
+                ForeColor = Theme.TextSubtle,
+                Font = Theme.SubFont,
                 AutoEllipsis = true,
+                BackColor = Theme.Header,
                 UseMnemonic = false
             };
-            centerPanel.Controls.Add(sysBadge);
-            header.Controls.AddRange(new Control[] { centerPanel, brandPanel, rightHeader });
-            brandPanel.SendToBack();
-            rightHeader.SendToBack();
-            centerPanel.BringToFront();
+
+            centerHeader.Controls.Add(_sysBadge);
+            centerHeader.Controls.Add(_searchPill);
+            header.Controls.Add(centerHeader);
+            header.Controls.Add(brandPanel);
+            header.Controls.Add(ctrlBox);
+
+            // Wire caption hit-testing so dragging works across labels in the header
+            MaximizeButton = btnMax;
+            MinimizeButton = btnMin;
+            CloseButton = btnClose;
+            CloseHoverColor = Theme.Danger;
+            ButtonHoverColor = Theme.SidebarActive;
+            TextMutedColor = Theme.TextMuted;
+            ClientHitControls = new Control[] { _updateBadge, _searchPill, _searchBox, searchIconLbl, _searchCountLbl };
+            DragPassThroughControls = new Control[] { brandPanel, logoIcon, _titleLbl, _badgePro, centerHeader, _sysBadge };
+
             Controls.Add(header);
 
-            // Bottom console drawer
-            _logContainer = new Panel { Dock = DockStyle.Bottom, Height = 34, BackColor = Theme.TerminalBg, Padding = new Padding(14, 4, 14, 8) };
-            var termHeader = new Panel { Dock = DockStyle.Top, Height = 30, BackColor = Theme.TerminalBg };
+            // ---- Bottom Console Drawer (38px collapsed, 190px expanded) ----
+            _logContainer = new Panel { Dock = DockStyle.Bottom, Height = 38, BackColor = Theme.TerminalBg };
+            var termHeader = new Panel { Dock = DockStyle.Top, Height = 38, BackColor = Theme.TerminalBg, Padding = new Padding(16, 0, 16, 0) };
             termHeader.Paint += (_, e) =>
             {
-                using (var pen = new Pen(Theme.CardBorder, 1))
+                using (var pen = new Pen(Theme.Divider, 1))
                     e.Graphics.DrawLine(pen, 0, 0, termHeader.Width, 0);
             };
             var termTitle = new Label
             {
-                Text = $"{Icons.Dot} CONSOLE OUTPUT & EXECUTION LOG",
-                Location = new Point(0, 5),
-                AutoSize = true,
+                Text = $"{Icons.Dot}  Output Console",
+                Dock = DockStyle.Left,
+                Width = 122,
+                TextAlign = ContentAlignment.MiddleLeft,
                 ForeColor = Theme.Success,
-                Font = new Font(Theme.GlobalFont, 8, FontStyle.Bold),
+                Font = Theme.ConsoleHeaderFont,
                 UseMnemonic = false
             };
-            var termBtnContainer = new FlowLayoutPanel { Dock = DockStyle.Right, Width = 390, Height = 28, FlowDirection = FlowDirection.RightToLeft, BackColor = Theme.TerminalBg };
-
-            _btnToggleDrawer = CreateTermBtn(termBtnContainer, "EXPAND", 88, Theme.AccentGlow, (_, __) =>
+            _termStatus = new Label
             {
-                if (_logContainer.Height > 40)
-                {
-                    _logContainer.Height = 34;
-                    _btnToggleDrawer.Text = "EXPAND";
-                }
-                else
-                {
-                    _logContainer.Height = 180;
-                    _btnToggleDrawer.Text = "COLLAPSE";
-                }
-            });
-            CreateTermBtn(termBtnContainer, "EXPORT", 80, Theme.TextMain, (_, __) =>
+                Text = "Ready",
+                Dock = DockStyle.Fill,
+                TextAlign = ContentAlignment.MiddleLeft,
+                Padding = new Padding(12, 0, 0, 0),
+                ForeColor = Theme.TextSubtle,
+                Font = Theme.SubFont,
+                AutoEllipsis = true,
+                UseMnemonic = false
+            };
+
+            var termBtnHost = new FlowLayoutPanel
+            {
+                Dock = DockStyle.Right,
+                Width = 340,
+                Height = 38,
+                FlowDirection = FlowDirection.RightToLeft,
+                WrapContents = false,
+                Padding = new Padding(0, 6, 0, 0),
+                BackColor = Theme.TerminalBg
+            };
+            _btnToggleDrawer = CreateTermBtn(termBtnHost, "Expand", 76, Theme.TextMain, (_, __) => ToggleConsole());
+            CreateTermBtn(termBtnHost, "Export", 68, Theme.TextMain, (_, __) =>
             {
                 string path = Path.Combine(SystemHelpers.GetDesktopPath(), $"AdminWorks_Log_{DateTime.Now:yyyy-MM-dd_HHmmss}.txt");
                 File.WriteAllText(path, _logBox.Text, Encoding.UTF8);
                 WriteLog($"Log exported to: {path}", LogLevel.Success);
             });
-            CreateTermBtn(termBtnContainer, "COPY ALL", 80, Theme.TextMain, (_, __) =>
+            CreateTermBtn(termBtnHost, "Copy", 60, Theme.TextMain, (_, __) =>
             {
                 if (!string.IsNullOrWhiteSpace(_logBox.Text))
                 {
@@ -356,15 +356,16 @@ namespace AdminWorks
                     WriteLog("Console copied.", LogLevel.Success);
                 }
             });
-            CreateTermBtn(termBtnContainer, "CLEAR", 80, Theme.TextMain, (_, __) =>
+            CreateTermBtn(termBtnHost, "Clear", 60, Theme.TextMain, (_, __) =>
             {
                 _logBox.Clear();
                 _logLineCount = 0;
                 WriteLog("Console cleared.", LogLevel.Info);
             });
 
+            termHeader.Controls.Add(_termStatus);
             termHeader.Controls.Add(termTitle);
-            termHeader.Controls.Add(termBtnContainer);
+            termHeader.Controls.Add(termBtnHost);
 
             _logBox = new RichTextBox
             {
@@ -375,58 +376,86 @@ namespace AdminWorks
                 ReadOnly = true,
                 Font = Theme.CreateMonoFont(9f)
             };
+            var logPaddingHost = new Panel { Dock = DockStyle.Fill, Padding = new Padding(14, 6, 14, 10), BackColor = Theme.ConsoleBg };
+            logPaddingHost.Controls.Add(_logBox);
 
+            _logContainer.Controls.Add(logPaddingHost);
             _logContainer.Controls.Add(termHeader);
-            _logContainer.Controls.Add(_logBox);
-            _logBox.BringToFront();
             Controls.Add(_logContainer);
 
-            // Body
+            // ---- Main Body (Seamless Win11 #202020 NavigationView) ----
             var bodyPanel = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Bg };
             Controls.Add(bodyPanel);
             header.SendToBack();
             _logContainer.SendToBack();
             bodyPanel.BringToFront();
 
-            _sidebar = new Panel { Dock = DockStyle.Left, Width = 265, BackColor = Theme.Sidebar, AutoScroll = true };
-            _sidebar.HorizontalScroll.Enabled = false;
-            _sidebar.HorizontalScroll.Visible = false;
-            _sidebar.Paint += (_, e) =>
+            // Left NavigationView pane
+            var sidebar = new Panel { Dock = DockStyle.Left, Width = 248, BackColor = Theme.Sidebar };
+            var navHeader = new Label
             {
-                using (var pen = new Pen(Theme.CardBorder, 1))
-                    e.Graphics.DrawLine(pen, _sidebar.Width - 1, 0, _sidebar.Width - 1, _sidebar.Height);
+                Text = "CATEGORIES",
+                Dock = DockStyle.Top,
+                Height = 28,
+                Padding = new Padding(20, 10, 0, 0),
+                ForeColor = Theme.TextSubtle,
+                Font = Theme.NavSectionFont,
+                BackColor = Theme.Sidebar,
+                UseMnemonic = false
             };
-            bodyPanel.Controls.Add(_sidebar);
+            var navFooter = new Label
+            {
+                Text = $"Ctrl+F Search  {Icons.Bullet}  Ctrl+J Console",
+                Dock = DockStyle.Bottom,
+                Height = 32,
+                TextAlign = ContentAlignment.MiddleCenter,
+                ForeColor = Theme.TextSubtle,
+                Font = Theme.SubFont,
+                BackColor = Theme.Sidebar,
+                Cursor = Cursors.Hand,
+                UseMnemonic = false
+            };
+            navFooter.Click += (_, __) => SystemHelpers.ShellOpen(Program.ReleasesUrl);
+            _sidebarList = new Panel
+            {
+                Dock = DockStyle.Fill,
+                AutoScroll = true,
+                BackColor = Theme.Sidebar,
+                Padding = new Padding(12, 4, 12, 8)
+            };
+            _sidebarList.HandleCreated += (_, __) =>
+            {
+                try { NativeMethods.SetWindowTheme(_sidebarList.Handle, "DarkMode_Explorer", null); } catch { }
+            };
+            sidebar.Controls.Add(_sidebarList);
+            sidebar.Controls.Add(navHeader);
+            sidebar.Controls.Add(navFooter);
+            bodyPanel.Controls.Add(sidebar);
 
+            // Right Content Area
             var contentArea = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Bg };
             bodyPanel.Controls.Add(contentArea);
-            _sidebar.SendToBack();
+            sidebar.SendToBack();
             contentArea.BringToFront();
 
-            // Telemetry bar
+            // Telemetry cards strip (native #202020 canvas with rounded #2B2B2B cards)
             var telemetryBar = new TableLayoutPanel
             {
                 Dock = DockStyle.Top,
-                Height = 66,
-                BackColor = Theme.SidebarActive,
+                Height = 82,
+                BackColor = Theme.Bg,
                 ColumnCount = 4,
                 RowCount = 1,
-                Padding = new Padding(16, 6, 16, 6)
+                Padding = new Padding(20, 10, 20, 4)
             };
             for (int i = 0; i < 4; i++)
                 telemetryBar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25));
-            telemetryBar.Paint += (_, e) =>
-            {
-                using (var pen = new Pen(Theme.CardBorder, 1))
-                    e.Graphics.DrawLine(pen, 0, telemetryBar.Height - 1, telemetryBar.Width, telemetryBar.Height - 1);
-            };
-            contentArea.Controls.Add(telemetryBar);
 
-            (_statCpu, _meterCpu) = CreateStatWidget(telemetryBar, Icons.Cpu, "CPU LOAD");
-            (_statRam, _meterRam) = CreateStatWidget(telemetryBar, Icons.Ram, "MEMORY USED");
-            string sysDriveLabel = SystemHelpers.GetSystemDriveRoot().TrimEnd('\\');
-            (_statDisk, _meterDisk) = CreateStatWidget(telemetryBar, Icons.Disk, $"SYSTEM DRIVE ({sysDriveLabel})");
-            (_statUp, _) = CreateStatWidget(telemetryBar, Icons.Uptime, "SYSTEM UPTIME");
+            _statCpu = AddStatCard(telemetryBar, Icons.Cpu, "CPU load", true);
+            _statRam = AddStatCard(telemetryBar, Icons.Ram, "Memory used", true);
+            _statDisk = AddStatCard(telemetryBar, Icons.Disk, $"System drive ({_sysDriveRoot.TrimEnd('\\')})", true);
+            _statUp = AddStatCard(telemetryBar, Icons.Uptime, "System uptime", false);
+            contentArea.Controls.Add(telemetryBar);
 
             _viewContainer = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Bg };
             EnableDoubleBuffering(_viewContainer);
@@ -435,32 +464,29 @@ namespace AdminWorks
             telemetryBar.SendToBack();
             _viewContainer.BringToFront();
 
-            BuildTabsAndCards();
-
-            try
-            {
-                _cpuCounter = new PerformanceCounter("Processor", "% Processor Time", "_Total");
-                _cpuCounter.NextValue();
-            }
-            catch { }
-            _lastBootTime = SystemHelpers.GetLastBootTime();
+            // Build sidebar immediately + ONLY the initial "Maint" tab for blazing-fast startup!
+            BuildSidebar();
+            EnsureTabBuilt("Maint");
 
             ResumeLayout(false);
             SelectTab("Maint");
-            UpdateResponsiveLayout();
 
             KeyDown += OnFormKeyDown;
 
-            _telemetryTimer = new Timer { Interval = 2000, Enabled = true };
+            _telemetryTimer = new Timer { Interval = 2000, Enabled = false };
             _telemetryTimer.Tick += (_, __) => UpdateTelemetry();
-            UpdateTelemetry();
 
             FormClosing += OnMainFormClosing;
             Shown += (_, __) =>
             {
-                WriteLog($"AdminWorks Pro Suite v{Program.AppVersion} (Native C# / .NET Framework 4.8) loaded and ready.", LogLevel.Success);
-                Task.Run(RefreshToggleStatesAsync);
+                WriteLog($"AdminWorks Pro v{Program.AppVersion} ready.", LogLevel.Success);
+                UpdateTelemetry();
+                _telemetryTimer.Start();
+
+                // Background: resolve local IP, check GitHub updates, warm up remaining tabs smoothly
+                Task.Run(PopulateLocalIpAsync);
                 Task.Run(CheckForUpdatesAsync);
+                QueueRemainingTabsWarmup();
             };
         }
 
@@ -469,36 +495,38 @@ namespace AdminWorks
             try
             {
                 int darkMode = 1;
-                NativeMethods.DwmSetWindowAttribute(Handle, 20, ref darkMode, 4);
+                NativeMethods.DwmSetWindowAttribute(Handle, 20, ref darkMode, 4); // DWMWA_USE_IMMERSIVE_DARK_MODE
                 int rounded = 2;
-                NativeMethods.DwmSetWindowAttribute(Handle, 33, ref rounded, 4);
-                int borderColor = 0x004E382E;
-                NativeMethods.DwmSetWindowAttribute(Handle, 34, ref borderColor, 4);
-                int backdropAttr = _osBuild >= 22621 ? 38 : 1029;
-                int backdropVal = _osBuild >= 22621 ? 2 : 1;
-                NativeMethods.DwmSetWindowAttribute(Handle, backdropAttr, ref backdropVal, 4);
-                var margins = new NativeMethods.MARGINS(-1, -1, -1, -1);
-                NativeMethods.DwmExtendFrameIntoClientArea(Handle, ref margins);
+                NativeMethods.DwmSetWindowAttribute(Handle, 33, ref rounded, 4);  // DWMWA_WINDOW_CORNER_PREFERENCE = Round
+                int borderColor = 0x003D3D3D;
+                NativeMethods.DwmSetWindowAttribute(Handle, 34, ref borderColor, 4); // DWMWA_BORDER_COLOR
+                if (_osBuild >= 22621)
+                {
+                    int mica = 2;
+                    NativeMethods.DwmSetWindowAttribute(Handle, 38, ref mica, 4); // DWMWA_SYSTEMBACKDROP_TYPE = Mica
+                }
             }
             catch { }
         }
 
-        private static Button CreateWindowBtn(Panel parent, string glyph, int x, Color hoverColor, EventHandler onClick)
+        private static Button CreateCaptionBtn(Panel parent, string glyph, int x, Color hoverColor, EventHandler onClick)
         {
             var btn = new Button
             {
                 Text = glyph,
-                Size = new Size(42, 32),
-                Location = new Point(x, 16),
+                Size = new Size(46, 32),
+                Location = new Point(x, 0),
                 FlatStyle = FlatStyle.Flat,
+                BackColor = Theme.Header,
                 ForeColor = Theme.TextMuted,
-                Font = new Font(Theme.IconFont, 9),
+                Font = Theme.IconCaptionFont,
+                TabStop = false,
                 UseMnemonic = false
             };
             btn.FlatAppearance.BorderSize = 0;
             btn.Click += onClick;
             btn.MouseEnter += (_, __) => { btn.BackColor = hoverColor; btn.ForeColor = Color.White; };
-            btn.MouseLeave += (_, __) => { btn.BackColor = Color.Transparent; btn.ForeColor = Theme.TextMuted; };
+            btn.MouseLeave += (_, __) => { btn.BackColor = Theme.Header; btn.ForeColor = Theme.TextMuted; };
             parent.Controls.Add(btn);
             return btn;
         }
@@ -508,299 +536,190 @@ namespace AdminWorks
             var btn = new Win11Button
             {
                 Text = text,
-                Size = new Size(width, 24),
-                Margin = new Padding(3, 1, 3, 1),
+                Size = new Size(width, 26),
+                Margin = new Padding(4, 0, 0, 0),
                 CornerRadius = 4,
-                NormalBackColor = Theme.Card,
-                HoverBackColor = Theme.CardHover,
-                NormalBorderColor = Theme.CardBorder,
-                HoverBorderColor = Theme.AccentGlow,
-                ForeColor = fg,
-                Font = new Font(Theme.GlobalFont, 7.5f, FontStyle.Bold)
+                SurfaceBackColor = Theme.TerminalBg,
+                ForeColor = fg
             };
             btn.Click += onClick;
             parent.Controls.Add(btn);
             return btn;
         }
 
-        private static (Label valueLbl, Win11ProgressBar meter) CreateStatWidget(TableLayoutPanel parent, string iconGlyph, string title)
+        private static Win11StatCard AddStatCard(TableLayoutPanel parent, string iconGlyph, string title, bool showProgress)
         {
-            var p = new Win11CardPanel
+            var card = new Win11StatCard
             {
                 Dock = DockStyle.Fill,
-                BorderRadius = 6,
-                Margin = new Padding(6, 4, 6, 4),
-                NormalBackColor = Theme.Card,
-                HoverBackColor = Theme.CardHover,
-                BorderColor = Theme.CardBorder,
-                HoverBorderColor = Theme.AccentGlow
+                Margin = new Padding(6, 2, 6, 2),
+                IconGlyph = iconGlyph,
+                TitleText = title,
+                ShowProgress = showProgress
             };
-            var lIcon = new Label
-            {
-                Text = iconGlyph,
-                Location = new Point(10, 8),
-                Size = new Size(18, 16),
-                ForeColor = Theme.AccentGlow,
-                Font = new Font(Theme.IconFont, 8.5f),
-                UseMnemonic = false
-            };
-            var lTitle = new Label
-            {
-                Text = title,
-                Location = new Point(32, 8),
-                AutoSize = true,
-                ForeColor = Theme.TextMuted,
-                Font = new Font(Theme.GlobalFont, 7, FontStyle.Bold),
-                UseMnemonic = false
-            };
-            var lVal = new Label
-            {
-                Text = "--",
-                Location = new Point(32, 24),
-                AutoSize = true,
-                ForeColor = Theme.TextMain,
-                Font = new Font(Theme.GlobalFont, 9, FontStyle.Bold),
-                UseMnemonic = false
-            };
-            var meter = new Win11ProgressBar
-            {
-                Dock = DockStyle.Bottom,
-                Height = 4,
-                TrackColor = Color.FromArgb(35, 44, 62),
-                FillColor = Theme.Accent
-            };
-            p.Controls.AddRange(new Control[] { lIcon, lTitle, lVal, meter });
-            parent.Controls.Add(p);
-            return (lVal, meter);
+            parent.Controls.Add(card);
+            return card;
         }
 
-        private void BuildTabsAndCards()
+        private void BuildSidebar()
         {
-            int btnY = 8;
+            int btnY = 4;
             foreach (var tab in _tabs)
             {
-                var flow = new FlowLayoutPanel
-                {
-                    Dock = DockStyle.Fill,
-                    AutoScroll = true,
-                    BackColor = Theme.Bg,
-                    Padding = new Padding(16, 10, 16, 16),
-                    Visible = false,
-                    WrapContents = true,
-                    FlowDirection = FlowDirection.LeftToRight
-                };
-                EnableDoubleBuffering(flow);
-                flow.HorizontalScroll.Enabled = false;
-                flow.HorizontalScroll.Visible = false;
-                flow.HorizontalScroll.Maximum = 0;
-
-                EventHandler hideHScroll = (_, __) =>
-                {
-                    flow.HorizontalScroll.Enabled = false;
-                    flow.HorizontalScroll.Visible = false;
-                    flow.HorizontalScroll.Maximum = 0;
-                    try { NativeMethods.ShowScrollBar(flow.Handle, 0, false); } catch { }
-                };
-                flow.Paint += (_, e) => hideHScroll(flow, e);
-                flow.Layout += (_, e) => hideHScroll(flow, e);
-                flow.HandleCreated += (_, __) =>
-                {
-                    try { NativeMethods.SetWindowTheme(flow.Handle, "DarkMode_Explorer", null); } catch { }
-                };
-                flow.MouseEnter += (_, __) => { if (flow.CanFocus) flow.Focus(); };
-
-                var banner = new Panel
-                {
-                    Height = 34,
-                    Width = 800,
-                    BackColor = Color.Transparent,
-                    Margin = new Padding(6, 6, 6, 10),
-                    Tag = "Banner"
-                };
-                var bannerIcon = new Label
-                {
-                    Text = tab.Icon,
-                    Location = new Point(2, 4),
-                    Size = new Size(24, 24),
-                    ForeColor = Theme.AccentGlow,
-                    Font = new Font(Theme.IconFont, 11),
-                    UseMnemonic = false
-                };
-                var bannerTitle = new Label
-                {
-                    Text = tab.Name.ToUpperInvariant(),
-                    Location = new Point(28, 4),
-                    AutoSize = true,
-                    ForeColor = Theme.TextMain,
-                    Font = new Font(Theme.GlobalFont, 10.5f, FontStyle.Bold),
-                    UseMnemonic = false
-                };
-                var bannerDesc = new Label
-                {
-                    Text = $"{Icons.EmDash} {tab.Desc}",
-                    Location = new Point(180, 6),
-                    AutoSize = true,
-                    ForeColor = Theme.TextSubtle,
-                    Font = new Font(Theme.GlobalFont, 8.5f),
-                    UseMnemonic = false
-                };
-                banner.Controls.AddRange(new Control[] { bannerIcon, bannerTitle, bannerDesc });
-                banner.Layout += (_, __) => bannerDesc.Left = bannerTitle.Right + 8;
-                flow.Controls.Add(banner);
-                flow.SetFlowBreak(banner, true);
-
-                foreach (var cardDef in tab.Cards)
-                    AddCardToFlow(flow, cardDef);
-
-                _viewContainer.Controls.Add(flow);
-                _categoryPanels[tab.Id] = flow;
-
-                // Sidebar item
                 string tabId = tab.Id;
-                var itemPanel = new Panel
+                var item = new Win11NavItem
                 {
-                    Location = new Point(8, btnY),
-                    Size = new Size(248, 38),
-                    BackColor = Theme.Sidebar,
-                    Cursor = Cursors.Hand,
-                    Tag = tabId
+                    TabId = tabId,
+                    IconGlyph = tab.Icon,
+                    LabelText = tab.Name,
+                    BadgeText = tab.Cards.Count.ToString(),
+                    Location = new Point(12, btnY),
+                    Width = 224,
+                    Height = 36
                 };
-                var indicator = new Panel
-                {
-                    Location = new Point(2, 9),
-                    Size = new Size(3, 20),
-                    BackColor = Theme.Accent,
-                    Visible = false
-                };
-                var iconLbl = new Label
-                {
-                    Text = tab.Icon,
-                    Location = new Point(16, 9),
-                    Size = new Size(22, 20),
-                    ForeColor = Theme.TextMuted,
-                    Font = new Font(Theme.IconFont, 10),
-                    BackColor = Color.Transparent,
-                    UseMnemonic = false
-                };
-                var textLbl = new Label
-                {
-                    Text = tab.Name,
-                    Location = new Point(44, 9),
-                    Size = new Size(160, 20),
-                    ForeColor = Theme.TextMuted,
-                    Font = new Font(Theme.GlobalFont, 8.5f, FontStyle.Bold),
-                    BackColor = Color.Transparent,
-                    AutoEllipsis = true,
-                    UseMnemonic = false
-                };
-                var badgeLbl = new Label
-                {
-                    Text = tab.Cards.Count.ToString(),
-                    Location = new Point(208, 11),
-                    Size = new Size(34, 16),
-                    ForeColor = Theme.TextSubtle,
-                    Font = new Font(Theme.GlobalFont, 7, FontStyle.Bold),
-                    BackColor = Color.Transparent,
-                    TextAlign = ContentAlignment.MiddleRight,
-                    UseMnemonic = false
-                };
-
-                void OnItemEnter(object s, EventArgs e) { if (_currentTabId != tabId) itemPanel.BackColor = Theme.SidebarHover; }
-                void OnItemLeave(object s, EventArgs e)
-                {
-                    if (_currentTabId != tabId && !itemPanel.ClientRectangle.Contains(itemPanel.PointToClient(Cursor.Position)))
-                        itemPanel.BackColor = Theme.Sidebar;
-                }
-                EventHandler onClick = (_, __) => SelectTab(tabId);
-                foreach (Control c in new Control[] { itemPanel, iconLbl, textLbl, badgeLbl })
-                {
-                    c.Click += onClick;
-                    c.MouseEnter += OnItemEnter;
-                    c.MouseLeave += OnItemLeave;
-                }
-
-                itemPanel.Controls.AddRange(new Control[] { indicator, iconLbl, textLbl, badgeLbl });
-                _sidebar.Controls.Add(itemPanel);
-                _sidebarItems[tabId] = new SidebarEntry
-                {
-                    Panel = itemPanel,
-                    Indicator = indicator,
-                    Icon = iconLbl,
-                    Text = textLbl,
-                    Badge = badgeLbl
-                };
-                btnY += 42;
+                item.Click += (_, __) => SelectTab(tabId);
+                _sidebarList.Controls.Add(item);
+                _navItems[tabId] = item;
+                btnY += 40;
             }
         }
 
-        private void AddCardToFlow(FlowLayoutPanel flow, CardDef def)
+        private void QueueRemainingTabsWarmup()
+        {
+            var pending = _tabs.Select(t => t.Id).Where(id => !_builtTabIds.Contains(id)).ToList();
+            if (pending.Count == 0) return;
+
+            var warmupTimer = new Timer { Interval = 45 };
+            int idx = 0;
+            warmupTimer.Tick += (_, __) =>
+            {
+                if (IsDisposed || idx >= pending.Count)
+                {
+                    warmupTimer.Stop();
+                    warmupTimer.Dispose();
+                    return;
+                }
+                string id = pending[idx++];
+                if (!_builtTabIds.Contains(id))
+                    EnsureTabBuilt(id);
+            };
+            warmupTimer.Start();
+        }
+
+        private void EnsureAllTabsBuilt()
+        {
+            foreach (var tab in _tabs)
+                EnsureTabBuilt(tab.Id);
+        }
+
+        private void EnsureTabBuilt(string tabId)
+        {
+            if (_builtTabIds.Contains(tabId)) return;
+            var tab = _tabs.FirstOrDefault(t => t.Id == tabId);
+            if (tab == null) return;
+
+            _builtTabIds.Add(tabId);
+
+            var flow = new FlowLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                AutoScroll = true,
+                BackColor = Theme.Bg,
+                Padding = new Padding(20, 8, 20, 18),
+                Visible = false,
+                WrapContents = true,
+                FlowDirection = FlowDirection.LeftToRight
+            };
+            EnableDoubleBuffering(flow);
+            flow.HorizontalScroll.Enabled = false;
+            flow.HorizontalScroll.Visible = false;
+            flow.HorizontalScroll.Maximum = 0;
+            flow.HandleCreated += (_, __) =>
+            {
+                try
+                {
+                    NativeMethods.SetWindowTheme(flow.Handle, "DarkMode_Explorer", null);
+                    NativeMethods.ShowScrollBar(flow.Handle, 0, false);
+                }
+                catch { }
+            };
+            flow.MouseEnter += (_, __) => { if (flow.CanFocus) flow.Focus(); };
+
+            // Win11 Settings Page Header (title + subtitle)
+            var banner = new Panel
+            {
+                Height = 52,
+                Width = 800,
+                BackColor = Theme.Bg,
+                Margin = new Padding(6, 4, 6, 8),
+                Tag = "Banner"
+            };
+            var bannerIcon = new Label
+            {
+                Text = tab.Icon,
+                Location = new Point(2, 6),
+                Size = new Size(28, 28),
+                ForeColor = Theme.Accent,
+                Font = Theme.IconBannerFont,
+                TextAlign = ContentAlignment.MiddleCenter,
+                UseMnemonic = false
+            };
+            var bannerTitle = new Label
+            {
+                Text = tab.Name,
+                Location = new Point(36, 4),
+                AutoSize = true,
+                ForeColor = Theme.TextMain,
+                Font = Theme.BannerTitleFont,
+                UseMnemonic = false
+            };
+            var bannerDesc = new Label
+            {
+                Text = tab.Desc,
+                Location = new Point(38, 30),
+                Size = new Size(740, 18),
+                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
+                ForeColor = Theme.TextSubtle,
+                Font = Theme.BannerDescFont,
+                AutoEllipsis = true,
+                UseMnemonic = false
+            };
+            banner.Controls.AddRange(new Control[] { bannerIcon, bannerTitle, bannerDesc });
+            flow.Controls.Add(banner);
+            flow.SetFlowBreak(banner, true);
+
+            flow.SuspendLayout();
+            var newToggles = new List<CardEntry>();
+            foreach (var cardDef in tab.Cards)
+            {
+                var entry = AddCardToFlow(flow, cardDef);
+                if (entry.Def.IsToggle && entry.Def.CheckState != null)
+                    newToggles.Add(entry);
+            }
+            flow.ResumeLayout(false);
+
+            _viewContainer.Controls.Add(flow);
+            _categoryPanels[tab.Id] = flow;
+
+            // Load toggle states asynchronously so tab creation stays instant
+            if (newToggles.Count > 0)
+            {
+                Task.Run(() => RefreshToggleBatch(newToggles));
+            }
+        }
+
+        private CardEntry AddCardToFlow(FlowLayoutPanel flow, CardDef def)
         {
             var card = new Win11CardPanel
             {
-                Size = new Size(320, 162),
+                Size = new Size(320, 168),
                 Margin = new Padding(6),
                 BorderRadius = 8,
-                NormalBackColor = Theme.Card,
-                HoverBackColor = Theme.CardHover,
-                BorderColor = Theme.CardBorder,
-                HoverBorderColor = Theme.AccentGlow
+                IconGlyph = def.Icon,
+                TitleText = def.Title,
+                CategoryText = def.IsToggle ? $"{def.Category}  {Icons.Bullet}  Toggle" : def.Category,
+                DescriptionText = def.Description
             };
-
-            var tagLbl = new Label
-            {
-                Text = def.IsToggle ? $"{def.Category.ToUpperInvariant()}  {Icons.Bullet}  TOGGLE" : def.Category.ToUpperInvariant(),
-                Location = new Point(14, 10),
-                AutoSize = true,
-                ForeColor = Theme.AccentGlow,
-                Font = new Font(Theme.GlobalFont, 7, FontStyle.Bold),
-                UseMnemonic = false
-            };
-
-            var iconBox = new Panel
-            {
-                Location = new Point(14, 26),
-                Size = new Size(22, 22),
-                BackColor = Color.FromArgb(20, 96, 165, 250)
-            };
-            iconBox.Paint += (_, e) =>
-            {
-                using (var pen = new Pen(Color.FromArgb(40, 96, 165, 250), 1))
-                    e.Graphics.DrawRectangle(pen, 0, 0, iconBox.Width - 1, iconBox.Height - 1);
-            };
-            iconBox.Controls.Add(new Label
-            {
-                Text = def.Icon,
-                Dock = DockStyle.Fill,
-                TextAlign = ContentAlignment.MiddleCenter,
-                ForeColor = Theme.AccentGlow,
-                Font = new Font(Theme.IconFont, 9.5f),
-                UseMnemonic = false
-            });
-
-            var titleLbl = new Label
-            {
-                Text = def.Title,
-                Location = new Point(42, 28),
-                Size = new Size(264, 20),
-                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
-                ForeColor = Theme.TextMain,
-                Font = new Font(Theme.GlobalFont, 9, FontStyle.Bold),
-                AutoEllipsis = true,
-                UseMnemonic = false
-            };
-            var descLbl = new Label
-            {
-                Text = def.Description,
-                Location = new Point(14, 54),
-                Size = new Size(292, 56),
-                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
-                ForeColor = Theme.TextMuted,
-                Font = new Font(Theme.GlobalFontText, 8),
-                AutoEllipsis = true,
-                UseMnemonic = false
-            };
-
-            card.Controls.AddRange(new Control[] { tagLbl, iconBox, titleLbl, descLbl });
 
             var entry = new CardEntry { Def = def, Panel = card };
 
@@ -808,12 +727,9 @@ namespace AdminWorks
             {
                 var toggle = new Win11ToggleSwitch
                 {
-                    Location = new Point(198, 114),
-                    Size = new Size(110, 26),
-                    Anchor = AnchorStyles.Bottom | AnchorStyles.Right,
-                    AccentColor = Theme.Accent,
-                    OffFillColor = Theme.SidebarActive,
-                    OffBorderColor = Theme.CardBorder
+                    Location = new Point(card.Width - 16 - 78, card.Height - 36),
+                    Size = new Size(78, 24),
+                    Anchor = AnchorStyles.Bottom | AnchorStyles.Right
                 };
                 toggle.CheckedChanged += (_, __) =>
                 {
@@ -826,6 +742,7 @@ namespace AdminWorks
                     });
                     if (!started) toggle.SetCheckedSilently(prev);
                 };
+                card.BoundToggle = toggle;
                 entry.Toggle = toggle;
                 card.Controls.Add(toggle);
             }
@@ -833,16 +750,12 @@ namespace AdminWorks
             {
                 var btn = new Win11Button
                 {
-                    Text = "APPLY",
+                    Text = "Apply",
                     Size = new Size(88, 28),
-                    Location = new Point(218, 114),
+                    Location = new Point(card.Width - 16 - 88, card.Height - 38),
                     Anchor = AnchorStyles.Bottom | AnchorStyles.Right,
-                    CornerRadius = 5,
-                    NormalBackColor = Theme.SidebarActive,
-                    HoverBackColor = Theme.Accent,
-                    NormalBorderColor = Theme.CardBorder,
-                    HoverBorderColor = Theme.AccentGlow,
-                    Font = new Font(Theme.GlobalFont, 7.5f, FontStyle.Bold)
+                    CornerRadius = 4,
+                    SurfaceBackColor = Theme.Card
                 };
                 btn.Click += (_, __) =>
                 {
@@ -854,17 +767,19 @@ namespace AdminWorks
                     {
                         RunTaskAsync(def.Title, def.Execute, btn, ok =>
                         {
-                            btn.Text = ok ? "DONE" : "ERROR";
-                            btn.NormalBackColor = ok ? Theme.Success : Theme.Danger;
-                            btn.ForeColor = Color.White;
+                            SetButtonState(btn, ok ? "Done" : "Error",
+                                ok ? Theme.Success : Theme.Danger,
+                                ok ? Color.Black : Color.White);
                         });
                     }
                 };
+                card.BoundButton = btn;
                 card.Controls.Add(btn);
             }
 
             flow.Controls.Add(card);
             _allCards.Add(entry);
+            return entry;
         }
 
         private bool RunTaskAsync(string title, Action<ActionContext> action, Control triggerCtrl, Action<bool> onComplete)
@@ -873,7 +788,7 @@ namespace AdminWorks
             {
                 MessageBox.Show(
                     this,
-                    $"Another servicing or optimization task is currently running ({_currentRunningTask}).\nPlease wait for it to complete.",
+                    $"Another task is currently running ({_currentRunningTask}).\nPlease wait for it to complete.",
                     "Operation in Progress",
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Information);
@@ -882,15 +797,13 @@ namespace AdminWorks
 
             _isExecuting = true;
             _currentRunningTask = title;
+            _termStatus.Text = $"Running: {title}...";
+            _termStatus.ForeColor = Theme.Warning;
             if (triggerCtrl != null && !triggerCtrl.IsDisposed)
             {
                 triggerCtrl.Enabled = false;
                 if (triggerCtrl is Win11Button b)
-                {
-                    b.Text = "RUNNING...";
-                    b.NormalBackColor = Theme.Warning;
-                    b.ForeColor = Color.Black;
-                }
+                    SetButtonState(b, "Running...", Theme.WarningSolid, Color.Black, enabled: false);
             }
             ExpandConsole();
 
@@ -911,6 +824,8 @@ namespace AdminWorks
                     {
                         _isExecuting = false;
                         _currentRunningTask = "Ready";
+                        _termStatus.Text = ok ? $"Completed: {title}" : $"Failed: {title}";
+                        _termStatus.ForeColor = ok ? Theme.TextSubtle : Theme.DangerText;
                         if (triggerCtrl != null && !triggerCtrl.IsDisposed)
                             triggerCtrl.Enabled = true;
                         onComplete?.Invoke(ok);
@@ -922,9 +837,8 @@ namespace AdminWorks
             return true;
         }
 
-        private void RefreshToggleStatesAsync()
+        private void RefreshToggleBatch(List<CardEntry> toggles)
         {
-            var toggles = _allCards.Where(c => c.Def.IsToggle && c.Def.CheckState != null).ToList();
             foreach (var entry in toggles)
             {
                 bool state = false;
@@ -946,32 +860,23 @@ namespace AdminWorks
             btn.Text = text;
             btn.NormalBackColor = backColor;
             btn.ForeColor = foreColor;
+            btn.Invalidate();
         }
 
         private void UpdateSidebarAppearance(string activeTabId, Dictionary<string, int> matchCounts = null)
         {
             bool searching = matchCounts != null;
-            foreach (var kv in _sidebarItems)
+            foreach (var kv in _navItems)
             {
+                var item = kv.Value;
                 bool active = kv.Key == activeTabId;
                 int count = searching ? matchCounts[kv.Key] : _tabs.First(t => t.Id == kv.Key).Cards.Count;
 
-                kv.Value.Panel.BackColor = active ? Theme.SidebarActive : Theme.Sidebar;
-                kv.Value.Indicator.Visible = active;
-                kv.Value.Badge.Text = count.ToString();
-
-                if (searching)
-                {
-                    kv.Value.Badge.ForeColor = count > 0 ? Theme.AccentGlow : Theme.TextSubtle;
-                    kv.Value.Icon.ForeColor = count > 0 ? Theme.AccentGlow : Theme.TextSubtle;
-                    kv.Value.Text.ForeColor = count > 0 ? Color.White : Theme.TextSubtle;
-                }
-                else
-                {
-                    kv.Value.Badge.ForeColor = Theme.TextSubtle;
-                    kv.Value.Icon.ForeColor = active ? Theme.AccentGlow : Theme.TextMuted;
-                    kv.Value.Text.ForeColor = active ? Color.White : Theme.TextMuted;
-                }
+                item.IsSelected = active;
+                item.BadgeText = count.ToString();
+                item.HighlightBadge = searching && count > 0;
+                item.Dimmed = searching && count == 0;
+                item.Invalidate();
             }
         }
 
@@ -979,6 +884,7 @@ namespace AdminWorks
         {
             try
             {
+                EnsureAllTabsBuilt();
                 ExpandConsole();
                 string path = Path.Combine(SystemHelpers.GetDesktopPath(), $"AdminWorks_Profile_{DateTime.Now:yyyyMMdd_HHmmss}.json");
                 var data = new Dictionary<string, bool>();
@@ -990,13 +896,13 @@ namespace AdminWorks
                 }
                 string json = SystemHelpers.FormatJsonIndented(new JavaScriptSerializer().Serialize(data));
                 File.WriteAllText(path, json, Encoding.UTF8);
-                WriteLog($"Tweak profile successfully exported to: {path}", LogLevel.Success);
-                SetButtonState(btn, "DONE", Theme.Success, Color.White);
+                WriteLog($"Tweak profile exported to: {path}", LogLevel.Success);
+                SetButtonState(btn, "Done", Theme.Success, Color.Black);
             }
             catch (Exception ex)
             {
                 WriteLog($"Profile export failed: {ex.Message}", LogLevel.Error);
-                SetButtonState(btn, "ERROR", Theme.Danger, Color.White);
+                SetButtonState(btn, "Error", Theme.Danger, Color.White);
             }
         }
 
@@ -1024,6 +930,7 @@ namespace AdminWorks
                     selectedPath = dlg.FileName;
                 }
 
+                EnsureAllTabsBuilt();
                 ExpandConsole();
                 WriteLog($"Importing profile: {Path.GetFileName(selectedPath)}...", LogLevel.Exec);
                 var data = new JavaScriptSerializer().Deserialize<Dictionary<string, bool>>(File.ReadAllText(selectedPath));
@@ -1037,16 +944,16 @@ namespace AdminWorks
                 if (queue.Count == 0)
                 {
                     WriteLog("All toggles already match profile state.", LogLevel.Success);
-                    SetButtonState(btn, "DONE", Theme.Success, Color.White);
+                    SetButtonState(btn, "Done", Theme.Success, Color.Black);
                     return;
                 }
-                SetButtonState(btn, "RUNNING...", Theme.Warning, Color.Black, enabled: false);
+                SetButtonState(btn, "Running...", Theme.WarningSolid, Color.Black, enabled: false);
                 RunImportQueue(queue, btn);
             }
             catch (Exception ex)
             {
                 WriteLog($"Profile import failed: {ex.Message}", LogLevel.Error);
-                SetButtonState(btn, "ERROR", Theme.Danger, Color.White);
+                SetButtonState(btn, "Error", Theme.Danger, Color.White);
             }
         }
 
@@ -1055,12 +962,12 @@ namespace AdminWorks
             if (queue.Count == 0)
             {
                 WriteLog("Profile import complete.", LogLevel.Success);
-                SetButtonState(btn, "DONE", Theme.Success, Color.White);
+                SetButtonState(btn, "Done", Theme.Success, Color.Black);
                 return;
             }
 
             var (entry, desired) = queue.Dequeue();
-            WriteLog($"Applying profile: {entry.Def.Title} -> {(desired ? "ENABLED" : "DISABLED")}", LogLevel.Info);
+            WriteLog($"Applying profile: {entry.Def.Title} -> {(desired ? "On" : "Off")}", LogLevel.Info);
             bool started = RunTaskAsync(entry.Def.Title, desired ? entry.Def.Enable : entry.Def.Disable, entry.Toggle, ok =>
             {
                 if (ok)
@@ -1071,16 +978,19 @@ namespace AdminWorks
                 RunImportQueue(queue, btn);
             });
             if (!started)
-                SetButtonState(btn, "APPLY", Theme.SidebarActive, Color.White);
+                SetButtonState(btn, "Apply", Theme.ControlBg, Theme.TextMain);
         }
 
         private void SelectTab(string tabId)
         {
+            EnsureTabBuilt(tabId);
             _currentTabId = tabId;
             if (!string.Equals(_searchBox.Text, Theme.SearchPlaceholder, StringComparison.Ordinal))
             {
                 _searchBox.Text = Theme.SearchPlaceholder;
                 _searchBox.ForeColor = Theme.TextSubtle;
+                _searchBox.BackColor = Theme.TextBoxBg;
+                _searchPill.Invalidate();
             }
             foreach (var kv in _categoryPanels) kv.Value.Visible = kv.Key == tabId;
             foreach (var entry in _allCards) entry.Panel.Visible = true;
@@ -1088,10 +998,19 @@ namespace AdminWorks
             UpdateResponsiveLayout();
         }
 
+        private bool IsSearchActive()
+        {
+            string q = _searchBox.Text.Trim();
+            return !string.IsNullOrWhiteSpace(q) &&
+                   !string.Equals(q, Theme.SearchPlaceholder, StringComparison.OrdinalIgnoreCase);
+        }
+
         private void ResetSearch()
         {
             _searchBox.Text = Theme.SearchPlaceholder;
             _searchBox.ForeColor = Theme.TextSubtle;
+            _searchBox.BackColor = Theme.TextBoxBg;
+            _searchPill.Invalidate();
             Focus();
         }
 
@@ -1111,22 +1030,15 @@ namespace AdminWorks
                 return;
             }
 
+            // Compute match counts directly from metadata (fast even before lazy tabs are built!)
             string firstMatchTab = null;
             var counts = new Dictionary<string, int>();
             foreach (var tab in _tabs)
             {
-                int matchCount = 0;
-                foreach (var ctrl in _categoryPanels[tab.Id].Controls)
-                {
-                    var cardEntry = _allCards.FirstOrDefault(e => e.Panel == ctrl);
-                    if (cardEntry == null) continue;
-                    bool match =
-                        cardEntry.Def.Title.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0 ||
-                        cardEntry.Def.Description.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0 ||
-                        cardEntry.Def.Category.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0;
-                    cardEntry.Panel.Visible = match;
-                    if (match) matchCount++;
-                }
+                int matchCount = tab.Cards.Count(c =>
+                    c.Title.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    c.Description.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    c.Category.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0);
                 counts[tab.Id] = matchCount;
                 if (matchCount > 0 && firstMatchTab == null) firstMatchTab = tab.Id;
             }
@@ -1136,6 +1048,16 @@ namespace AdminWorks
             {
                 targetTab = firstMatchTab;
                 _currentTabId = targetTab;
+            }
+
+            EnsureTabBuilt(targetTab);
+            foreach (var entry in _allCards)
+            {
+                bool match =
+                    entry.Def.Title.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    entry.Def.Description.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    entry.Def.Category.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0;
+                entry.Panel.Visible = match;
             }
 
             foreach (var kv in _categoryPanels) kv.Value.Visible = kv.Key == targetTab;
@@ -1149,43 +1071,48 @@ namespace AdminWorks
         {
             if (_viewContainer.ClientSize.Width <= 100) return;
             int sbWidth = Math.Max(18, SystemInformation.VerticalScrollBarWidth);
-            int availWidth = Math.Max(280, _viewContainer.ClientSize.Width - 32 - sbWidth);
-            int cols = Math.Min(16, Math.Max(1, availWidth / 330));
+            int availWidth = Math.Max(280, _viewContainer.ClientSize.Width - 40 - sbWidth);
+            int cols = Math.Min(16, Math.Max(1, availWidth / 320));
             int targetWidth = (availWidth / cols) - 12;
-            if (targetWidth < 280 && cols > 1)
+            if (targetWidth < 276 && cols > 1)
             {
                 cols--;
                 targetWidth = (availWidth / cols) - 12;
             }
-            targetWidth = Math.Max(280, targetWidth);
+            targetWidth = Math.Max(276, targetWidth);
 
             if (_categoryPanels.TryGetValue(_currentTabId, out var panel))
             {
                 panel.SuspendLayout();
-                panel.HorizontalScroll.Enabled = false;
-                panel.HorizontalScroll.Visible = false;
-                panel.HorizontalScroll.Maximum = 0;
                 foreach (Control ctrl in panel.Controls)
                 {
-                    if (Equals(ctrl.Tag, "Banner")) { ctrl.Width = availWidth; ctrl.Height = 34; }
+                    if (Equals(ctrl.Tag, "Banner")) { ctrl.Width = availWidth; ctrl.Height = 52; }
                     else if (ctrl is Win11CardPanel) ctrl.Width = targetWidth;
                 }
                 panel.ResumeLayout(true);
-                try
-                {
-                    NativeMethods.SetWindowTheme(panel.Handle, "DarkMode_Explorer", null);
-                    NativeMethods.ShowScrollBar(panel.Handle, 0, false);
-                }
-                catch { }
+            }
+        }
+
+        private void ToggleConsole()
+        {
+            if (_logContainer.Height > 44)
+            {
+                _logContainer.Height = 38;
+                _btnToggleDrawer.Text = "Expand";
+            }
+            else
+            {
+                _logContainer.Height = 190;
+                _btnToggleDrawer.Text = "Collapse";
             }
         }
 
         private void ExpandConsole()
         {
-            if (_logContainer.Height <= 40)
+            if (_logContainer.Height <= 44)
             {
-                _logContainer.Height = 180;
-                _btnToggleDrawer.Text = "COLLAPSE";
+                _logContainer.Height = 190;
+                _btnToggleDrawer.Text = "Collapse";
             }
         }
 
@@ -1208,8 +1135,8 @@ namespace AdminWorks
                 }
                 Color color = level == LogLevel.Success ? Theme.Success :
                               level == LogLevel.Warning ? Theme.Warning :
-                              level == LogLevel.Error ? Theme.Danger :
-                              level == LogLevel.Exec ? Theme.AccentGlow : Theme.TextMuted;
+                              level == LogLevel.Error ? Theme.DangerText :
+                              level == LogLevel.Exec ? Theme.Accent : Theme.TextMuted;
                 _logBox.SelectionStart = _logBox.TextLength;
                 _logBox.SelectionColor = color;
                 _logBox.AppendText($"[{DateTime.Now:HH:mm:ss}] [{level.ToString().ToUpperInvariant().PadRight(7)}] {msg}\n");
@@ -1235,16 +1162,59 @@ namespace AdminWorks
             return Show();
         }
 
+        private void SampleCpuBaseline()
+        {
+            try
+            {
+                if (NativeMethods.GetSystemTimes(out var idle, out var kernel, out var user))
+                {
+                    _prevIdle = idle.ToUInt64();
+                    _prevKernel = kernel.ToUInt64();
+                    _prevUser = user.ToUInt64();
+                    _hasCpuBaseline = true;
+                }
+            }
+            catch { }
+        }
+
+        private int SampleCpuPercent()
+        {
+            if (!NativeMethods.GetSystemTimes(out var idleFt, out var kernelFt, out var userFt))
+                return -1;
+
+            ulong idle = idleFt.ToUInt64();
+            ulong kernel = kernelFt.ToUInt64();
+            ulong user = userFt.ToUInt64();
+
+            if (!_hasCpuBaseline)
+            {
+                _prevIdle = idle;
+                _prevKernel = kernel;
+                _prevUser = user;
+                _hasCpuBaseline = true;
+                return -1;
+            }
+
+            ulong idleDiff = idle - _prevIdle;
+            ulong totalDiff = (kernel - _prevKernel) + (user - _prevUser);
+            _prevIdle = idle;
+            _prevKernel = kernel;
+            _prevUser = user;
+
+            if (totalDiff == 0) return -1;
+            double busy = (double)(totalDiff - idleDiff) / totalDiff * 100.0;
+            return (int)Math.Max(0, Math.Min(100, Math.Round(busy)));
+        }
+
         private void UpdateTelemetry()
         {
             try
             {
-                if (_cpuCounter != null)
+                int cpu = SampleCpuPercent();
+                if (cpu >= 0)
                 {
-                    int cpu = (int)Math.Max(0, Math.Min(100, Math.Round(_cpuCounter.NextValue())));
-                    _statCpu.Text = $"{cpu}% Utilization";
-                    _meterCpu.Value = cpu;
-                    _meterCpu.FillColor = cpu > 85 ? Theme.Danger : cpu > 60 ? Theme.Warning : Theme.Accent;
+                    Color c = cpu > 85 ? Theme.Danger : cpu > 60 ? Theme.WarningSolid : Theme.Accent;
+                    _statCpu.UpdateStat($"{cpu}%", cpu, c);
                 }
 
                 var mem = new NativeMethods.MEMORYSTATUSEX { dwLength = (uint)Marshal.SizeOf(typeof(NativeMethods.MEMORYSTATUSEX)) };
@@ -1254,29 +1224,37 @@ namespace AdminWorks
                     double availGb = mem.ullAvailPhys / (1024d * 1024 * 1024);
                     double usedGb = totGb - availGb;
                     int pct = Math.Max(0, Math.Min(100, (int)((usedGb / totGb) * 100)));
-                    _statRam.Text = $"{usedGb:0.0} / {totGb:0.0} GB";
-                    _meterRam.Value = pct;
-                    _meterRam.FillColor = pct > 90 ? Theme.Danger : pct > 75 ? Theme.Warning : Theme.AccentGlow;
+                    Color c = pct > 90 ? Theme.Danger : pct > 75 ? Theme.WarningSolid : Theme.Accent;
+                    _statRam.UpdateStat($"{usedGb:0.0} / {totGb:0.0} GB", pct, c);
                 }
 
-                var drive = new DriveInfo(SystemHelpers.GetSystemDriveRoot());
+                var drive = new DriveInfo(_sysDriveRoot);
                 if (drive.IsReady && drive.TotalSize > 0)
                 {
                     double freeGb = drive.AvailableFreeSpace / (1024d * 1024 * 1024);
                     double totGb = drive.TotalSize / (1024d * 1024 * 1024);
-                    double usedGb = totGb - freeGb;
-                    int pct = Math.Max(0, Math.Min(100, (int)((usedGb / totGb) * 100)));
-                    _statDisk.Text = $"{freeGb:0.0} GB Free ({totGb:0.0} GB)";
-                    _meterDisk.Value = pct;
-                    _meterDisk.FillColor = pct > 90 ? Theme.Danger : Theme.Success;
+                    int pct = Math.Max(0, Math.Min(100, (int)(((totGb - freeGb) / totGb) * 100)));
+                    Color c = pct > 90 ? Theme.Danger : Theme.Success;
+                    _statDisk.UpdateStat($"{freeGb:0.0} GB free", pct, c);
                 }
 
-                if (!_lastBootTime.HasValue) _lastBootTime = SystemHelpers.GetLastBootTime();
-                if (_lastBootTime.HasValue)
+                // Instant uptime via kernel32 GetTickCount64 (zero WMI overhead!)
+                TimeSpan up = TimeSpan.FromMilliseconds(NativeMethods.GetTickCount64());
+                _statUp.UpdateStat($"{up.Days}d {up.Hours}h {up.Minutes}m");
+            }
+            catch { }
+        }
+
+        private void PopulateLocalIpAsync()
+        {
+            string localIp = GetLocalIp();
+            if (IsDisposed || !IsHandleCreated) return;
+            try
+            {
+                BeginInvoke((Action)(() =>
                 {
-                    TimeSpan up = DateTime.Now - _lastBootTime.Value;
-                    _statUp.Text = $"{up.Days}d {up.Hours}h {up.Minutes}m";
-                }
+                    _sysBadge.Text = $"{Environment.MachineName}  {Icons.Bullet}  {localIp}  {Icons.Bullet}  {_osCaption}";
+                }));
             }
             catch { }
         }
@@ -1309,10 +1287,10 @@ namespace AdminWorks
                     BeginInvoke((Action)(() =>
                     {
                         _badgePro.Visible = false;
-                        _updateBadge.Text = latestTag.Length <= 7 ? latestTag : "UPDATE";
+                        _updateBadge.Text = latestTag.Length <= 8 ? latestTag : "Update";
                         _updateBadge.Visible = true;
-                        _upTip.SetToolTip(_updateBadge, $"Update {latestTag} available on GitHub! Click to view.");
-                        WriteLog($"New update available on GitHub: {latestTag}", LogLevel.Success);
+                        _upTip.SetToolTip(_updateBadge, $"Update {latestTag} available on GitHub. Click to view.");
+                        WriteLog($"Update available: {latestTag}", LogLevel.Success);
                     }));
                 }
             }
@@ -1331,15 +1309,15 @@ namespace AdminWorks
             {
                 _logBox.Clear();
                 _logLineCount = 0;
-                WriteLog("Console cleared via shortcut.", LogLevel.Info);
+                WriteLog("Console cleared.", LogLevel.Info);
                 e.SuppressKeyPress = true;
             }
             else if (e.Control && (e.KeyCode == Keys.Oemtilde || e.KeyCode == Keys.J))
             {
-                _btnToggleDrawer.PerformClick();
+                ToggleConsole();
                 e.SuppressKeyPress = true;
             }
-            else if (e.KeyCode == Keys.Escape && _searchBox.Text != Theme.SearchPlaceholder)
+            else if (e.KeyCode == Keys.Escape && IsSearchActive())
             {
                 ResetSearch();
                 e.SuppressKeyPress = true;
@@ -1361,7 +1339,7 @@ namespace AdminWorks
             {
                 var res = MessageBox.Show(
                     this,
-                    $"A system task ({_currentRunningTask}) is currently running.\n\nClosing AdminWorks now may interrupt system changes. Exit anyway?",
+                    $"A task ({_currentRunningTask}) is currently running.\n\nClosing AdminWorks now may interrupt system changes. Exit anyway?",
                     "Task in Progress",
                     MessageBoxButtons.YesNo,
                     MessageBoxIcon.Warning);
@@ -1374,7 +1352,6 @@ namespace AdminWorks
             _telemetryTimer.Stop();
             _telemetryTimer.Dispose();
             _upTip.Dispose();
-            _cpuCounter?.Dispose();
         }
 
         private static string GetLocalIp()

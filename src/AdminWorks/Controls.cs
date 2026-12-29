@@ -12,12 +12,11 @@ namespace AdminWorks
         public Control MinimizeButton { get; set; }
         public Control CloseButton { get; set; }
         public Control HeaderControl { get; set; }
-        public Control SearchPill { get; set; }
-        public Control TitleSub { get; set; }
-        public Control UpdateBadge { get; set; }
-        public Color CloseHoverColor { get; set; }
-        public Color ButtonHoverColor { get; set; }
-        public Color TextMutedColor { get; set; }
+        public Control[] DragPassThroughControls { get; set; }
+        public Control[] ClientHitControls { get; set; }
+        public Color CloseHoverColor { get; set; } = Theme.Danger;
+        public Color ButtonHoverColor { get; set; } = Theme.SidebarActive;
+        public Color TextMutedColor { get; set; } = Theme.TextMuted;
 
         private bool _trackingMouse;
 
@@ -32,7 +31,7 @@ namespace AdminWorks
         {
             if (btn == null || btn.IsDisposed || !btn.Visible) return;
             bool over = btn.ClientRectangle.Contains(btn.PointToClient(screenPt));
-            btn.BackColor = over ? hoverBg : Color.Transparent;
+            btn.BackColor = over ? hoverBg : Theme.Header;
             btn.ForeColor = over ? Color.White : TextMutedColor;
         }
 
@@ -46,7 +45,7 @@ namespace AdminWorks
         private void ResetBtnHover(Control btn)
         {
             if (btn == null || btn.IsDisposed) return;
-            btn.BackColor = Color.Transparent;
+            btn.BackColor = Theme.Header;
             btn.ForeColor = TextMutedColor;
         }
 
@@ -119,18 +118,20 @@ namespace AdminWorks
                 int y = unchecked((short)((long)m.LParam >> 16));
                 Point screenPt = new Point(x, y);
 
-                if (HitTestControl(TitleSub, screenPt)) { m.Result = (IntPtr)1; return; }
-                if (HitTestControl(UpdateBadge, screenPt)) { m.Result = (IntPtr)1; return; }
-
-                Point clientPt = PointToClient(screenPt);
+                if (ClientHitControls != null)
+                {
+                    foreach (var ctrl in ClientHitControls)
+                        if (HitTestControl(ctrl, screenPt)) { m.Result = (IntPtr)1; return; }
+                }
 
                 if (HitTestControl(CloseButton, screenPt)) { m.Result = (IntPtr)20; return; }    // HTCLOSE
                 if (HitTestControl(MaximizeButton, screenPt)) { m.Result = (IntPtr)9; return; }  // HTMAXBUTTON (Win11 Snap Layouts)
                 if (HitTestControl(MinimizeButton, screenPt)) { m.Result = (IntPtr)8; return; }  // HTMINBUTTON
 
+                Point clientPt = PointToClient(screenPt);
                 if (WindowState == FormWindowState.Normal)
                 {
-                    int b = 6;
+                    const int b = 6;
                     bool left = clientPt.X <= b;
                     bool right = clientPt.X >= ClientSize.Width - b;
                     bool top = clientPt.Y <= b;
@@ -146,7 +147,11 @@ namespace AdminWorks
                     if (bottom) { m.Result = (IntPtr)15; return; }
                 }
 
-                if (HitTestControl(SearchPill, screenPt)) { m.Result = (IntPtr)1; return; }
+                if (DragPassThroughControls != null)
+                {
+                    foreach (var ctrl in DragPassThroughControls)
+                        if (HitTestControl(ctrl, screenPt)) { m.Result = (IntPtr)2; return; }
+                }
                 if (HitTestControl(HeaderControl, screenPt)) { m.Result = (IntPtr)2; return; }   // HTCAPTION
             }
 
@@ -190,18 +195,38 @@ namespace AdminWorks
         }
     }
 
+    internal static class DrawHelpers
+    {
+        public static GraphicsPath CreateRoundedPath(RectangleF r, float radius)
+        {
+            var path = new GraphicsPath();
+            float maxR = Math.Max(0f, Math.Min(r.Width, r.Height) / 2f);
+            float effR = Math.Max(0f, Math.Min(radius, maxR));
+            if (effR <= 0.1f)
+            {
+                path.AddRectangle(r);
+                return path;
+            }
+            float d = effR * 2f;
+            path.AddArc(r.X, r.Y, d, d, 180, 90);
+            path.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+            path.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+            path.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+            path.CloseFigure();
+            return path;
+        }
+    }
+
+    // Native WinUI 3 ToggleSwitch: 40x20 capsule, dark/outline when Off, Win11 Accent + dark knob when On, crisp ClearType label
     public class Win11ToggleSwitch : Control
     {
         private bool _checked;
         private bool _isHovered;
         private bool _isPressed;
 
-        public string OnText { get; set; } = "ENABLED";
-        public string OffText { get; set; } = "DISABLED";
-        public Color AccentColor { get; set; } = Theme.Accent;
-        public Color OffFillColor { get; set; } = Theme.SidebarActive;
-        public Color OffBorderColor { get; set; } = Theme.CardBorder;
-        public Color KnobColor { get; set; } = Color.White;
+        public string OnText { get; set; } = "On";
+        public string OffText { get; set; } = "Off";
+        public Color SurfaceBackColor { get; set; } = Theme.Card;
 
         public event EventHandler CheckedChanged;
 
@@ -232,12 +257,11 @@ namespace AdminWorks
         {
             SetStyle(
                 ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint |
-                ControlStyles.OptimizedDoubleBuffer | ControlStyles.SupportsTransparentBackColor |
-                ControlStyles.ResizeRedraw, true);
-            Size = new Size(110, 26);
+                ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            Size = new Size(76, 24);
             Cursor = Cursors.Hand;
-            BackColor = Color.Transparent;
-            Font = new Font(Theme.GlobalFontText, 8f, FontStyle.Bold);
+            BackColor = Theme.Card;
+            Font = Theme.ToggleFont;
         }
 
         protected override void OnMouseEnter(EventArgs e) { _isHovered = true; Invalidate(); base.OnMouseEnter(e); }
@@ -261,153 +285,336 @@ namespace AdminWorks
         {
             if (Width < 2 || Height < 2) return;
             Graphics g = e.Graphics;
+            g.Clear(SurfaceBackColor);
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
 
-            const int pillW = 40;
-            const int pillH = 20;
-            int pillY = (Height - pillH) / 2;
-            const int pillX = 2;
+            // WinUI 3 places label on the left of the switch inside Settings cards
+            string label = _checked ? OnText : OffText;
+            Color labelColor = !Enabled ? Theme.TextSubtle : Theme.TextMuted;
+            const float pillW = 40f;
+            const float pillH = 20f;
+            float pillX = Width - pillW - 1f;
+            float pillY = (Height - pillH) / 2f;
 
-            using (var path = new GraphicsPath())
+            var textRect = new Rectangle(0, 0, Math.Max(0, (int)pillX - 8), Height);
+            TextRenderer.DrawText(g, label, Font, textRect, labelColor,
+                TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+
+            using (var path = DrawHelpers.CreateRoundedPath(new RectangleF(pillX, pillY, pillW, pillH), pillH / 2f))
             {
-                path.AddArc(pillX, pillY, pillH, pillH, 90, 180);
-                path.AddArc(pillX + pillW - pillH, pillY, pillH, pillH, 270, 180);
-                path.CloseFigure();
-
                 if (_checked)
                 {
-                    Color fill = _isPressed ? Color.FromArgb(0, 105, 190) :
-                                 _isHovered ? Color.FromArgb(25, 135, 230) : AccentColor;
-                    if (!Enabled) fill = Color.FromArgb(40, 75, 110);
+                    Color fill = !Enabled ? Color.FromArgb(72, 72, 72) :
+                                 _isPressed ? Theme.AccentPressed :
+                                 _isHovered ? Theme.AccentHover : Theme.Accent;
                     using (var b = new SolidBrush(fill)) g.FillPath(b, path);
-                    const int knobD = 14;
-                    int knobX = _isPressed ? pillX + pillW - knobD - 2 : pillX + pillW - knobD - 3;
-                    int knobY = pillY + (pillH - knobD) / 2;
-                    using (var kb = new SolidBrush(KnobColor)) g.FillEllipse(kb, knobX, knobY, knobD, knobD);
+
+                    float knobW = _isPressed ? 16f : (_isHovered ? 14f : 12f);
+                    float knobH = _isHovered || _isPressed ? 14f : 12f;
+                    float knobX = pillX + pillW - knobW - 4f;
+                    float knobY = pillY + (pillH - knobH) / 2f;
+                    Color knobColor = !Enabled ? Color.FromArgb(160, 160, 160) : Theme.AccentText;
+                    using (var kb = new SolidBrush(knobColor))
+                        g.FillEllipse(kb, knobX, knobY, knobW, knobH);
                 }
                 else
                 {
-                    Color fill = _isHovered ? Color.FromArgb(40, 46, 58) : OffFillColor;
-                    using (var b = new SolidBrush(fill)) g.FillPath(b, path);
-                    Color border = _isHovered ? Color.FromArgb(120, 130, 155) : OffBorderColor;
-                    using (var p = new Pen(border, 1.2f)) g.DrawPath(p, path);
-                    const int knobD = 12;
-                    int knobX = _isPressed ? pillX + 6 : pillX + 4;
-                    int knobY = pillY + (pillH - knobD) / 2;
-                    Color knobC = _isHovered ? Color.White : Color.FromArgb(180, 190, 205);
-                    using (var kb = new SolidBrush(knobC)) g.FillEllipse(kb, knobX, knobY, knobD, knobD);
-                }
-            }
+                    Color trackFill = _isPressed ? Color.FromArgb(52, 52, 52) :
+                                      _isHovered ? Color.FromArgb(46, 46, 46) : Color.Transparent;
+                    if (trackFill != Color.Transparent)
+                    {
+                        using (var b = new SolidBrush(trackFill)) g.FillPath(b, path);
+                    }
+                    Color border = !Enabled ? Color.FromArgb(88, 88, 88) : Theme.ToggleOffBorder;
+                    using (var p = new Pen(border, 1f)) g.DrawPath(p, path);
 
-            string text = _checked ? OnText : OffText;
-            Color textC = !Enabled ? Theme.TextSubtle :
-                          _checked ? Color.FromArgb(240, 245, 255) : Theme.TextMuted;
-            using (var tb = new SolidBrush(textC))
-            using (var sf = new StringFormat { LineAlignment = StringAlignment.Center, Alignment = StringAlignment.Near })
-            {
-                var textRect = new Rectangle(pillX + pillW + 8, 0, Math.Max(0, Width - (pillX + pillW + 8)), Height);
-                g.DrawString(text, Font, tb, textRect, sf);
+                    float knobW = _isPressed ? 16f : (_isHovered ? 14f : 12f);
+                    float knobH = _isHovered || _isPressed ? 14f : 12f;
+                    float knobX = pillX + 4f;
+                    float knobY = pillY + (pillH - knobH) / 2f;
+                    Color knobColor = !Enabled ? Color.FromArgb(110, 110, 110) : Theme.ToggleOffKnob;
+                    using (var kb = new SolidBrush(knobColor))
+                        g.FillEllipse(kb, knobX, knobY, knobW, knobH);
+                }
             }
         }
     }
 
+    // Native WinUI 3 Settings Card: owner-paints background, hairline border, icon tile, title, category, description, and subtle footer rule
+    // Cuts ~400 child WinForms HWNDs and completely eliminates mismatched label backgrounds on hover!
     public class Win11CardPanel : Panel
     {
         public int BorderRadius { get; set; } = 8;
-        public Color NormalBackColor { get; set; } = Theme.Card;
-        public Color HoverBackColor { get; set; } = Theme.CardHover;
-        public Color BorderColor { get; set; } = Theme.CardBorder;
-        public Color HoverBorderColor { get; set; } = Theme.AccentGlow;
-        public bool IsHovered { get; set; }
+        public string IconGlyph { get; set; }
+        public string TitleText { get; set; }
+        public string CategoryText { get; set; }
+        public string DescriptionText { get; set; }
+        public bool IsHovered { get; private set; }
+        public Win11ToggleSwitch BoundToggle { get; set; }
+        public Win11Button BoundButton { get; set; }
 
         public Win11CardPanel()
         {
             SetStyle(
                 ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint |
                 ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
-            BackColor = NormalBackColor;
+            BackColor = Theme.Bg;
+        }
+
+        private void SetHovered(bool hovered)
+        {
+            if (IsHovered == hovered) return;
+            IsHovered = hovered;
+            Color bg = hovered ? Theme.CardHover : Theme.Card;
+            if (BoundToggle != null && !BoundToggle.IsDisposed)
+            {
+                BoundToggle.SurfaceBackColor = bg;
+                BoundToggle.BackColor = bg;
+                BoundToggle.Invalidate();
+            }
+            if (BoundButton != null && !BoundButton.IsDisposed)
+            {
+                BoundButton.SurfaceBackColor = bg;
+                BoundButton.Invalidate();
+            }
+            Invalidate();
         }
 
         protected override void OnControlAdded(ControlEventArgs e)
         {
             base.OnControlAdded(e);
-            if (e.Control != null && !(e.Control is Button) && !(e.Control is Win11ToggleSwitch))
+            if (e.Control != null)
             {
-                e.Control.MouseEnter += (_, __) => { if (!IsHovered) { IsHovered = true; Invalidate(); } };
+                e.Control.MouseEnter += (_, __) => SetHovered(true);
                 e.Control.MouseLeave += (_, __) =>
                 {
-                    Point p = PointToClient(Cursor.Position);
-                    if (!ClientRectangle.Contains(p)) { IsHovered = false; Invalidate(); }
+                    if (!ClientRectangle.Contains(PointToClient(Cursor.Position)))
+                        SetHovered(false);
                 };
             }
         }
 
-        internal static GraphicsPath CreateRoundedPath(Rectangle r, int radius)
+        protected override void OnMouseEnter(EventArgs e) { SetHovered(true); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e)
         {
-            var path = new GraphicsPath();
-            int maxR = Math.Max(0, Math.Min(r.Width, r.Height) / 2);
-            int effR = Math.Max(0, Math.Min(radius, maxR));
-            if (effR <= 0)
-            {
-                path.AddRectangle(r);
-                return path;
-            }
-            int d = effR * 2;
-            path.AddArc(r.X, r.Y, d, d, 180, 90);
-            path.AddArc(r.Right - d, r.Y, d, d, 270, 90);
-            path.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
-            path.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
-            path.CloseFigure();
-            return path;
+            if (!ClientRectangle.Contains(PointToClient(Cursor.Position)))
+                SetHovered(false);
+            base.OnMouseLeave(e);
         }
-
-        protected override void OnMouseEnter(EventArgs e) { IsHovered = true; Invalidate(); base.OnMouseEnter(e); }
-        protected override void OnMouseLeave(EventArgs e) { IsHovered = false; Invalidate(); base.OnMouseLeave(e); }
 
         protected override void OnPaint(PaintEventArgs e)
         {
-            if (Width < 2 || Height < 2) return;
+            if (Width < 4 || Height < 4) return;
             Graphics g = e.Graphics;
+            g.Clear(Theme.Bg);
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
 
-            var rect = new Rectangle(0, 0, Width - 1, Height - 1);
-            int effR = Math.Max(0, Math.Min(BorderRadius, Math.Min(rect.Width, rect.Height) / 2));
-            using (var path = CreateRoundedPath(rect, effR))
+            var cardRect = new RectangleF(0.5f, 0.5f, Width - 2f, Height - 2f);
+            Color fill = IsHovered ? Theme.CardHover : Theme.Card;
+            Color border = IsHovered ? Theme.CardBorderHover : Theme.CardBorder;
+
+            using (var path = DrawHelpers.CreateRoundedPath(cardRect, BorderRadius))
             {
-                using (var b = new SolidBrush(IsHovered ? HoverBackColor : NormalBackColor))
-                    g.FillPath(b, path);
+                using (var b = new SolidBrush(fill)) g.FillPath(b, path);
+                using (var p = new Pen(border, 1f)) g.DrawPath(p, path);
+            }
 
-                if (effR > 0 && rect.Width > effR * 2)
+            if (string.IsNullOrEmpty(TitleText)) return;
+
+            // Icon glyph (native Win11 Settings style — subtle rounded surface)
+            const int pad = 16;
+            const int iconBoxSize = 32;
+            var iconRect = new RectangleF(pad, 14, iconBoxSize, iconBoxSize);
+            using (var iconPath = DrawHelpers.CreateRoundedPath(iconRect, 6f))
+            using (var ib = new SolidBrush(Theme.AccentSoft))
+                g.FillPath(ib, iconPath);
+
+            TextRenderer.DrawText(g, IconGlyph ?? string.Empty, Theme.IconCardFont,
+                Rectangle.Round(iconRect), Theme.Accent,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+
+            int textX = pad + iconBoxSize + 12;
+            int textW = Math.Max(40, Width - textX - pad);
+
+            var titleRect = new Rectangle(textX, 13, textW, 20);
+            TextRenderer.DrawText(g, TitleText, Theme.CardTitleFont, titleRect, Theme.TextMain,
+                TextFormatFlags.Left | TextFormatFlags.Top | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+
+            var catRect = new Rectangle(textX, 32, textW, 16);
+            TextRenderer.DrawText(g, CategoryText ?? string.Empty, Theme.CardCategoryFont, catRect, Theme.TextSubtle,
+                TextFormatFlags.Left | TextFormatFlags.Top | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+
+            var descRect = new Rectangle(pad, 58, Math.Max(40, Width - pad * 2), Math.Max(20, Height - 116));
+            TextRenderer.DrawText(g, DescriptionText ?? string.Empty, Theme.CardDescFont, descRect, Theme.TextMuted,
+                TextFormatFlags.Left | TextFormatFlags.Top | TextFormatFlags.WordBreak | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+
+            // Subtle Win11 footer separator hairline
+            int footerLineY = Height - 48;
+            using (var dp = new Pen(Theme.Divider, 1f))
+                g.DrawLine(dp, pad, footerLineY, Width - pad, footerLineY);
+        }
+    }
+
+    // Native WinUI 3 Telemetry Stat Card
+    public class Win11StatCard : Control
+    {
+        public string IconGlyph { get; set; }
+        public string TitleText { get; set; }
+        public string ValueText { get; set; } = "--";
+        public int ProgressValue { get; set; }
+        public Color ProgressColor { get; set; } = Theme.Accent;
+        public bool ShowProgress { get; set; } = true;
+
+        public Win11StatCard()
+        {
+            SetStyle(
+                ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint |
+                ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            BackColor = Theme.Bg;
+        }
+
+        public void UpdateStat(string value, int progress = 0, Color? fillColor = null)
+        {
+            bool changed = ValueText != value || ProgressValue != progress || (fillColor.HasValue && ProgressColor != fillColor.Value);
+            if (!changed) return;
+            ValueText = value;
+            ProgressValue = Math.Max(0, Math.Min(100, progress));
+            if (fillColor.HasValue) ProgressColor = fillColor.Value;
+            Invalidate();
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            if (Width < 4 || Height < 4) return;
+            Graphics g = e.Graphics;
+            g.Clear(Theme.Bg);
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+
+            var cardRect = new RectangleF(0.5f, 0.5f, Width - 2f, Height - 2f);
+            using (var path = DrawHelpers.CreateRoundedPath(cardRect, 8f))
+            {
+                using (var b = new SolidBrush(Theme.Card)) g.FillPath(b, path);
+                using (var p = new Pen(Theme.CardBorder, 1f)) g.DrawPath(p, path);
+            }
+
+            const int pad = 14;
+            TextRenderer.DrawText(g, IconGlyph ?? string.Empty, Theme.IconStatFont,
+                new Rectangle(pad, 10, 20, 18), Theme.Accent,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+
+            TextRenderer.DrawText(g, TitleText ?? string.Empty, Theme.StatTitleFont,
+                new Rectangle(pad + 22, 10, Math.Max(20, Width - pad * 2 - 22), 18), Theme.TextSubtle,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+
+            TextRenderer.DrawText(g, ValueText ?? "--", Theme.StatValueFont,
+                new Rectangle(pad, 29, Math.Max(20, Width - pad * 2), 22), Theme.TextMain,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+
+            if (ShowProgress)
+            {
+                float barY = Height - 11f;
+                float barW = Math.Max(10f, Width - pad * 2f);
+                var trackRect = new RectangleF(pad, barY, barW, 3f);
+                using (var tp = DrawHelpers.CreateRoundedPath(trackRect, 1.5f))
+                using (var tb = new SolidBrush(Theme.ProgressTrack))
+                    g.FillPath(tb, tp);
+
+                if (ProgressValue > 0)
                 {
-                    using (var topHighlight = new LinearGradientBrush(
-                        new Point(0, 0), new Point(0, 4),
-                        Color.FromArgb(25, 255, 255, 255), Color.Transparent))
-                    using (var hp = new Pen(topHighlight, 1))
-                    {
-                        g.DrawArc(hp, rect.X, rect.Y, effR * 2, effR * 2, 180, 90);
-                        g.DrawLine(hp, rect.X + effR, rect.Y, rect.Right - effR, rect.Y);
-                        g.DrawArc(hp, rect.Right - effR * 2, rect.Y, effR * 2, effR * 2, 270, 90);
-                    }
+                    float fillW = Math.Max(3f, barW * (ProgressValue / 100f));
+                    var fillRect = new RectangleF(pad, barY, Math.Min(barW, fillW), 3f);
+                    using (var fp = DrawHelpers.CreateRoundedPath(fillRect, 1.5f))
+                    using (var fb = new SolidBrush(ProgressColor))
+                        g.FillPath(fb, fp);
                 }
-
-                using (var p = new Pen(IsHovered ? HoverBorderColor : BorderColor, 1))
-                    g.DrawPath(p, path);
             }
         }
     }
 
+    // Native WinUI 3 NavigationViewItem (owner-painted, zero flicker, rounded hover/active capsule + 3x16 Accent pill)
+    public class Win11NavItem : Control
+    {
+        public string TabId { get; set; }
+        public string IconGlyph { get; set; }
+        public string LabelText { get; set; }
+        public string BadgeText { get; set; } = string.Empty;
+        public bool IsSelected { get; set; }
+        public bool HighlightBadge { get; set; }
+        public bool Dimmed { get; set; }
+
+        private bool _isHovered;
+
+        public Win11NavItem()
+        {
+            SetStyle(
+                ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint |
+                ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            Size = new Size(224, 36);
+            Cursor = Cursors.Hand;
+            BackColor = Theme.Sidebar;
+        }
+
+        protected override void OnMouseEnter(EventArgs e) { _isHovered = true; Invalidate(); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { _isHovered = false; Invalidate(); base.OnMouseLeave(e); }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            if (Width < 4 || Height < 4) return;
+            Graphics g = e.Graphics;
+            g.Clear(Theme.Sidebar);
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+
+            var rect = new RectangleF(0, 0, Width - 1f, Height - 1f);
+            if (IsSelected || _isHovered)
+            {
+                Color bg = IsSelected ? Theme.SidebarActive : Theme.SidebarHover;
+                using (var path = DrawHelpers.CreateRoundedPath(rect, 4f))
+                using (var b = new SolidBrush(bg))
+                    g.FillPath(b, path);
+            }
+
+            if (IsSelected)
+            {
+                var pillRect = new RectangleF(1f, (Height - 16f) / 2f, 3f, 16f);
+                using (var pillPath = DrawHelpers.CreateRoundedPath(pillRect, 1.5f))
+                using (var pb = new SolidBrush(Theme.Accent))
+                    g.FillPath(pb, pillPath);
+            }
+
+            Color iconColor = IsSelected ? Theme.Accent :
+                              HighlightBadge ? Theme.Accent :
+                              Dimmed ? Theme.TextSubtle : Theme.TextMuted;
+            Color textColor = IsSelected ? Theme.TextMain :
+                              Dimmed ? Theme.TextSubtle : Theme.TextMain;
+            Color badgeColor = HighlightBadge ? Theme.Accent : Theme.TextSubtle;
+
+            TextRenderer.DrawText(g, IconGlyph ?? string.Empty, Theme.IconNavFont,
+                new Rectangle(12, 0, 22, Height), iconColor,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+
+            TextRenderer.DrawText(g, LabelText ?? string.Empty, IsSelected ? Theme.NavFontActive : Theme.NavFont,
+                new Rectangle(42, 0, Math.Max(20, Width - 82), Height), textColor,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+
+            if (!string.IsNullOrEmpty(BadgeText))
+            {
+                TextRenderer.DrawText(g, BadgeText, Theme.BadgeFont,
+                    new Rectangle(Width - 40, 0, 30, Height), badgeColor,
+                    TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+            }
+        }
+    }
+
+    // Native WinUI 3 Button: 4px corner radius, subtle top bevel highlight, crisp rest/hover/pressed tokens
     public class Win11Button : Button
     {
-        public int CornerRadius { get; set; } = 5;
+        public int CornerRadius { get; set; } = 4;
         public bool IsAccent { get; set; }
-        public Color AccentColor { get; set; } = Theme.Accent;
-        public Color NormalBackColor { get; set; } = Color.FromArgb(34, 42, 58);
-        public Color HoverBackColor { get; set; } = Color.FromArgb(45, 56, 78);
-        public Color PressedBackColor { get; set; } = Color.FromArgb(26, 32, 44);
-        public Color NormalBorderColor { get; set; } = Color.FromArgb(52, 64, 88);
-        public Color HoverBorderColor { get; set; } = Color.FromArgb(85, 115, 160);
+        public Color NormalBackColor { get; set; } = Theme.ControlBg;
+        public Color HoverBackColor { get; set; } = Theme.ControlHover;
+        public Color PressedBackColor { get; set; } = Theme.ControlPressed;
+        public Color NormalBorderColor { get; set; } = Theme.ControlBorder;
+        public Color SurfaceBackColor { get; set; } = Theme.Card;
 
         private bool _isHovered;
         private bool _isPressed;
@@ -420,8 +627,8 @@ namespace AdminWorks
             FlatStyle = FlatStyle.Flat;
             FlatAppearance.BorderSize = 0;
             Cursor = Cursors.Hand;
-            Font = new Font(Theme.GlobalFont, 8f, FontStyle.Bold);
-            ForeColor = Color.FromArgb(240, 245, 252);
+            Font = Theme.ButtonFont;
+            ForeColor = Theme.TextMain;
         }
 
         protected override void OnMouseEnter(EventArgs e) { _isHovered = true; Invalidate(); base.OnMouseEnter(e); }
@@ -437,77 +644,55 @@ namespace AdminWorks
         {
             if (Width < 2 || Height < 2) return;
             Graphics g = e.Graphics;
+            g.Clear(SurfaceBackColor);
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
 
-            var rect = new Rectangle(0, 0, Width - 1, Height - 1);
-            using (var path = Win11CardPanel.CreateRoundedPath(rect, CornerRadius))
+            var rect = new RectangleF(0.5f, 0.5f, Width - 2f, Height - 2f);
+            using (var path = DrawHelpers.CreateRoundedPath(rect, CornerRadius))
             {
                 Color bg, border, fg = ForeColor;
                 if (!Enabled)
                 {
-                    bg = Color.FromArgb(24, 28, 36);
-                    border = Color.FromArgb(42, 48, 62);
-                    fg = Color.FromArgb(105, 115, 130);
+                    bg = Color.FromArgb(40, 40, 40);
+                    border = Color.FromArgb(52, 52, 52);
+                    fg = Color.FromArgb(115, 115, 115);
                 }
                 else if (IsAccent)
                 {
-                    bg = _isPressed ? Color.FromArgb(0, 95, 175) :
-                         _isHovered ? Color.FromArgb(25, 135, 235) : AccentColor;
-                    border = Color.FromArgb(80, 165, 255);
-                    fg = Color.White;
+                    bg = _isPressed ? Theme.AccentPressed :
+                         _isHovered ? Theme.AccentHover : Theme.Accent;
+                    border = bg;
+                    fg = Theme.AccentText;
                 }
                 else
                 {
-                    bg = _isPressed ? PressedBackColor :
-                         _isHovered ? HoverBackColor : NormalBackColor;
-                    border = _isHovered ? HoverBorderColor : NormalBorderColor;
+                    bool isCustomStatus = NormalBackColor != Theme.ControlBg;
+                    if (isCustomStatus)
+                    {
+                        bg = _isPressed ? NormalBackColor :
+                             _isHovered ? ControlPaint.Light(NormalBackColor, 0.12f) : NormalBackColor;
+                        border = bg;
+                    }
+                    else
+                    {
+                        bg = _isPressed ? PressedBackColor :
+                             _isHovered ? HoverBackColor : NormalBackColor;
+                        border = _isHovered ? Color.FromArgb(78, 78, 78) : NormalBorderColor;
+                    }
                 }
 
                 using (var b = new SolidBrush(bg)) g.FillPath(b, path);
-                using (var p = new Pen(border, 1)) g.DrawPath(p, path);
+                using (var p = new Pen(border, 1f)) g.DrawPath(p, path);
 
-                TextRenderer.DrawText(g, Text, Font, rect, fg,
-                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
-            }
-        }
-    }
+                // Signature WinUI 3 subtle top edge highlight on standard dark buttons
+                if (Enabled && !IsAccent && !_isPressed && NormalBackColor == Theme.ControlBg)
+                {
+                    using (var hp = new Pen(Theme.ControlTopHighlight, 1f))
+                        g.DrawLine(hp, rect.X + CornerRadius, rect.Y, rect.Right - CornerRadius, rect.Y);
+                }
 
-    public class Win11ProgressBar : Control
-    {
-        private int _val;
-        public Color TrackColor { get; set; } = Color.FromArgb(36, 44, 58);
-        public Color FillColor { get; set; } = Theme.Accent;
-
-        public int Value
-        {
-            get => _val;
-            set
-            {
-                int clamped = Math.Max(0, Math.Min(100, value));
-                if (_val != clamped) { _val = clamped; Invalidate(); }
-            }
-        }
-
-        public Win11ProgressBar()
-        {
-            SetStyle(
-                ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint |
-                ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
-            Height = 4;
-        }
-
-        protected override void OnPaint(PaintEventArgs e)
-        {
-            if (Width <= 0 || Height <= 0) return;
-            using (var tb = new SolidBrush(TrackColor))
-                e.Graphics.FillRectangle(tb, new Rectangle(0, 0, Width, Height));
-
-            if (_val > 0)
-            {
-                int fillW = Math.Min(Width, Math.Max(Height, (int)(Width * (_val / 100.0f))));
-                using (var fb = new SolidBrush(FillColor))
-                    e.Graphics.FillRectangle(fb, new Rectangle(0, 0, fillW, Height));
+                TextRenderer.DrawText(g, Text, Font, Rectangle.Round(rect), fg,
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
             }
         }
     }

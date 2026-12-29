@@ -20,9 +20,6 @@ namespace AdminWorks
         [DllImport("dwmapi.dll")]
         public static extern int DwmSetWindowAttribute(IntPtr h, int a, ref int v, int s);
 
-        [DllImport("dwmapi.dll")]
-        public static extern int DwmExtendFrameIntoClientArea(IntPtr h, ref MARGINS m);
-
         [DllImport("user32.dll")]
         public static extern void ShowScrollBar(IntPtr h, int b, bool s);
 
@@ -31,6 +28,12 @@ namespace AdminWorks
 
         [DllImport("kernel32.dll", SetLastError = true)]
         public static extern bool GlobalMemoryStatusEx(ref MEMORYSTATUSEX lpBuffer);
+
+        [DllImport("kernel32.dll")]
+        public static extern ulong GetTickCount64();
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        public static extern bool GetSystemTimes(out FILETIME lpIdleTime, out FILETIME lpKernelTime, out FILETIME lpUserTime);
 
         [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
         public static extern int SHEmptyRecycleBin(IntPtr hwnd, string pszRootPath, uint dwFlags);
@@ -46,29 +49,21 @@ namespace AdminWorks
             new Guid("00AAC56B-CD44-11d0-8CC2-00C04FC295EE");
 
         [StructLayout(LayoutKind.Sequential)]
+        public struct FILETIME
+        {
+            public uint dwLowDateTime;
+            public uint dwHighDateTime;
+
+            public ulong ToUInt64() => ((ulong)dwHighDateTime << 32) | dwLowDateTime;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
         public struct TRACKMOUSEEVENT
         {
             public int cbSize;
             public int dwFlags;
             public IntPtr hwndTrack;
             public int dwHoverTime;
-        }
-
-        [StructLayout(LayoutKind.Sequential)]
-        public struct MARGINS
-        {
-            public int cxLeftWidth;
-            public int cxRightWidth;
-            public int cyTopHeight;
-            public int cyBottomHeight;
-
-            public MARGINS(int l, int r, int t, int b)
-            {
-                cxLeftWidth = l;
-                cxRightWidth = r;
-                cyTopHeight = t;
-                cyBottomHeight = b;
-            }
         }
 
         [StructLayout(LayoutKind.Sequential)]
