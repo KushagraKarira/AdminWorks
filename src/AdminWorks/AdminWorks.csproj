@@ -26,6 +26,8 @@
     <Company>Kushagra Karira</Company>
     <Authors>Kushagra Karira</Authors>
     <Copyright>Copyright (c) 2026 Kushagra Karira</Copyright>
+    <RepositoryUrl>https://github.com/KushagraKarira/AdminWorks</RepositoryUrl>
+    <PackageProjectUrl>https://KushagraKarira.com</PackageProjectUrl>
     <DebugType>none</DebugType>
     <DebugSymbols>false</DebugSymbols>
   </PropertyGroup>

@@ -1183,9 +1183,9 @@ namespace AdminWorks
             Cards =
             {
                 CardDef.UiAction(Icons.Refresh, "Update AdminWorks", "In-App Updater",
-                    "Downloads the latest AdminWorks.exe + SHA-256 from GitHub, verifies integrity/signature, and relaunches.",
+                    $"Downloads the latest AdminWorks.exe + SHA-256 from {Program.RepoUrl}, verifies integrity/signature, and relaunches.",
                     (ctx, _) => ctx.CheckForUpdatesInteractive(),
-                    "Uses GitHub Releases API, SHA-256 verification, and WinVerifyTrust before relaunching."),
+                    $"Uses {Program.RepoUrl} Releases API, SHA-256 verification, and WinVerifyTrust before relaunching."),
 
                 CardDef.Action(Icons.Net, "AdminWorks Release Page", "GitHub Releases",
                     "Opens the official GitHub releases page to inspect release notes, changelogs, and binary assets.", ctx =>
@@ -1336,9 +1336,9 @@ namespace AdminWorks
                     "Manages HKCU/HKLM Run keys and Startup folders using Windows StartupApproved flags."),
 
                 CardDef.UiAction(Icons.Refresh, "Check for AdminWorks Updates", "Suite Update",
-                    "Checks GitHub Releases and offers verified in-app update with SHA-256 checksum validation.",
+                    $"Checks {Program.RepoUrl} releases and offers verified in-app update with SHA-256 checksum validation.",
                     (ctx, _) => ctx.CheckForUpdatesInteractive(),
-                    "Queries GitHub Releases API and verifies SHA-256 + Authenticode signature."),
+                    $"Queries {Program.RepoUrl} Releases API and verifies SHA-256 + Authenticode signature."),
 
                 CardDef.Action(Icons.Shield, "Create System Restore Point", "Safety Checkpoint",
                     "Generates a fresh Windows System Restore point named 'AdminWorks_Checkpoint'.", ctx =>

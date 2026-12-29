@@ -284,5 +284,6 @@ namespace AdminWorks
         public const string ThemeIcon = "\uE790";
         public const string History = "\uE81C";
         public const string Report = "\uE9F9";
+        public const string Info = "\uE946";
     }
 }

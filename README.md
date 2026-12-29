@@ -66,3 +66,8 @@ Output: `src/AdminWorks/bin/x64/Release/net48/AdminWorks.exe`
 ## Disclaimer
 
 *AdminWorks modifies the Windows Registry, toggles scheduled services, and configures firewall rules. Always review tweaks before applying them and create a System Restore Point first. Use at your own risk.*
+
+---
+
+**Repository:** https://github.com/KushagraKarira/AdminWorks  
+Made by **Kushagra Karira** ([KushagraKarira.com](https://KushagraKarira.com))
