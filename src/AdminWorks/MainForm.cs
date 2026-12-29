@@ -72,6 +72,7 @@ namespace AdminWorks
         private readonly Panel _sidebarList;
         private readonly Label _navHeader;
         private readonly Win11Button _btnTheme;
+        private readonly Win11Button _btnAbout;
         private readonly Label _navFooter;
         private readonly Panel _contentArea;
         private readonly TableLayoutPanel _telemetryBar;
@@ -454,15 +455,38 @@ namespace AdminWorks
                 UseMnemonic = false
             };
             var navBottom = new Panel { Dock = DockStyle.Bottom, Height = 64, BackColor = Theme.Sidebar, Padding = new Padding(12, 4, 12, 6) };
+            var navBtnRow = new TableLayoutPanel
+            {
+                Dock = DockStyle.Top,
+                Height = 28,
+                ColumnCount = 2,
+                RowCount = 1,
+                BackColor = Theme.Sidebar,
+                Margin = Padding.Empty,
+                Padding = Padding.Empty
+            };
+            navBtnRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 62f));
+            navBtnRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 38f));
             _btnTheme = new Win11Button
             {
                 Text = GetThemeButtonText(),
-                Dock = DockStyle.Top,
-                Height = 28,
+                Dock = DockStyle.Fill,
+                Margin = new Padding(0, 0, 3, 0),
                 CornerRadius = 4,
                 SurfaceBackColor = Theme.Sidebar
             };
             _btnTheme.Click += (_, __) => CycleThemeMode();
+            _btnAbout = new Win11Button
+            {
+                Text = $"{Icons.Info}  About",
+                Dock = DockStyle.Fill,
+                Margin = new Padding(3, 0, 0, 0),
+                CornerRadius = 4,
+                SurfaceBackColor = Theme.Sidebar
+            };
+            _btnAbout.Click += (_, __) => OpenAboutDialog();
+            navBtnRow.Controls.Add(_btnTheme, 0, 0);
+            navBtnRow.Controls.Add(_btnAbout, 1, 0);
             _navFooter = new Label
             {
                 Text = $"Ctrl+F Search  {Icons.Bullet}  Ctrl+J Console",
@@ -474,7 +498,7 @@ namespace AdminWorks
                 BackColor = Theme.Sidebar,
                 UseMnemonic = false
             };
-            navBottom.Controls.Add(_btnTheme);
+            navBottom.Controls.Add(navBtnRow);
             navBottom.Controls.Add(_navFooter);
 
             _sidebarList = new Panel
@@ -638,9 +662,12 @@ namespace AdminWorks
             _navFooter.BackColor = Theme.Sidebar;
             _navFooter.ForeColor = Theme.TextSubtle;
             _btnTheme.Parent.BackColor = Theme.Sidebar;
+            _btnTheme.Parent.Parent.BackColor = Theme.Sidebar;
             _btnTheme.SurfaceBackColor = Theme.Sidebar;
             _btnTheme.Text = GetThemeButtonText();
             _btnTheme.Invalidate();
+            _btnAbout.SurfaceBackColor = Theme.Sidebar;
+            _btnAbout.Invalidate();
             ApplyScrollbarTheme(_sidebarList);
 
             foreach (var nav in _navItems.Values)
@@ -1235,6 +1262,12 @@ namespace AdminWorks
                 dlg.ShowDialog(this);
         }
 
+        private void OpenAboutDialog()
+        {
+            using (var dlg = new AboutForm(CheckForUpdatesInteractive))
+                dlg.ShowDialog(this);
+        }
+
         private void RefreshToggleBatch(List<CardEntry> toggles)
         {
             foreach (var entry in toggles)
@@ -1674,7 +1707,7 @@ namespace AdminWorks
                         _badgePro.Visible = false;
                         _updateBadge.Text = rel.TagName.Length <= 8 ? rel.TagName : "Update";
                         _updateBadge.Visible = true;
-                        _upTip.SetToolTip(_updateBadge, $"Update {rel.TagName} available. Click to verify & install.");
+                        _upTip.SetToolTip(_updateBadge, $"Update {rel.TagName} available from {Program.RepoSlug}. Click to verify & install.");
                         WriteLog($"Update available: {rel.TagName}", LogLevel.Success);
                     }));
                 }
@@ -1685,7 +1718,7 @@ namespace AdminWorks
         private void CheckForUpdatesInteractive()
         {
             ExpandConsole();
-            WriteLog("Checking GitHub Releases for updates...", LogLevel.Exec);
+            WriteLog($"Checking {Program.RepoUrl}/releases for updates...", LogLevel.Exec);
             Task.Run(async () =>
             {
                 try
@@ -1720,7 +1753,9 @@ namespace AdminWorks
                 SystemHelpers.ShellOpen(Program.ReleasesUrl);
                 return;
             }
-            if (!ConfirmUserAction($"Download and install AdminWorks {rel.TagName}?\n\nThe executable will be verified against its GitHub SHA-256 checksum (and Authenticode signature if signed) before relaunching.", "Update AdminWorks"))
+            if (!ConfirmUserAction(
+                $"Download and install AdminWorks {rel.TagName} from:\n{Program.RepoUrl}\n\nMade by {Program.AuthorName} ({Program.AuthorDomain})\n\nThe executable will be verified against its GitHub SHA-256 checksum (and Authenticode signature if signed) before relaunching.",
+                "Update AdminWorks"))
                 return;
 
             ExpandConsole();

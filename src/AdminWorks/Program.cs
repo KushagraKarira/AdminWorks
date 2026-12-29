@@ -8,7 +8,11 @@ namespace AdminWorks
     {
         public const string AppVersion = "7.1";
         public const string RepoSlug = "KushagraKarira/AdminWorks";
-        public const string ReleasesUrl = "https://github.com/KushagraKarira/AdminWorks/releases";
+        public const string RepoUrl = "https://github.com/KushagraKarira/AdminWorks";
+        public const string ReleasesUrl = RepoUrl + "/releases";
+        public const string AuthorName = "Kushagra Karira";
+        public const string AuthorDomain = "KushagraKarira.com";
+        public const string AuthorUrl = "https://KushagraKarira.com";
 
         [STAThread]
         private static void Main()
