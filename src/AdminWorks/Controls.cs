@@ -610,11 +610,9 @@ namespace AdminWorks
     {
         public int CornerRadius { get; set; } = 4;
         public bool IsAccent { get; set; }
-        public Color NormalBackColor { get; set; } = Theme.ControlBg;
-        public Color HoverBackColor { get; set; } = Theme.ControlHover;
-        public Color PressedBackColor { get; set; } = Theme.ControlPressed;
-        public Color NormalBorderColor { get; set; } = Theme.ControlBorder;
-        public Color SurfaceBackColor { get; set; } = Theme.Card;
+        public Color NormalBackColor { get; set; } = Color.Empty;
+        public Color SurfaceBackColor { get; set; } = Color.Empty;
+        public bool UseCustomForeColor { get; set; }
 
         private bool _isHovered;
         private bool _isPressed;
@@ -631,6 +629,14 @@ namespace AdminWorks
             ForeColor = Theme.TextMain;
         }
 
+        public void ResetToTheme()
+        {
+            NormalBackColor = Color.Empty;
+            UseCustomForeColor = false;
+            ForeColor = Theme.TextMain;
+            Invalidate();
+        }
+
         protected override void OnMouseEnter(EventArgs e) { _isHovered = true; Invalidate(); base.OnMouseEnter(e); }
         protected override void OnMouseLeave(EventArgs e) { _isHovered = false; _isPressed = false; Invalidate(); base.OnMouseLeave(e); }
         protected override void OnMouseDown(MouseEventArgs e)
@@ -644,18 +650,21 @@ namespace AdminWorks
         {
             if (Width < 2 || Height < 2) return;
             Graphics g = e.Graphics;
-            g.Clear(SurfaceBackColor);
+            Color surf = SurfaceBackColor.IsEmpty ? Theme.Card : SurfaceBackColor;
+            g.Clear(surf);
             g.SmoothingMode = SmoothingMode.AntiAlias;
 
             var rect = new RectangleF(0.5f, 0.5f, Width - 2f, Height - 2f);
             using (var path = DrawHelpers.CreateRoundedPath(rect, CornerRadius))
             {
-                Color bg, border, fg = ForeColor;
+                Color bg, border, fg = UseCustomForeColor ? ForeColor : Theme.TextMain;
+                bool isCustomStatus = !NormalBackColor.IsEmpty;
+
                 if (!Enabled)
                 {
-                    bg = Color.FromArgb(40, 40, 40);
-                    border = Color.FromArgb(52, 52, 52);
-                    fg = Color.FromArgb(115, 115, 115);
+                    bg = Theme.IsDark ? Color.FromArgb(40, 40, 40) : Color.FromArgb(232, 232, 232);
+                    border = Theme.IsDark ? Color.FromArgb(52, 52, 52) : Color.FromArgb(212, 212, 212);
+                    fg = Theme.TextSubtle;
                 }
                 else if (IsAccent)
                 {
@@ -664,28 +673,23 @@ namespace AdminWorks
                     border = bg;
                     fg = Theme.AccentText;
                 }
+                else if (isCustomStatus)
+                {
+                    bg = _isPressed ? NormalBackColor :
+                         _isHovered ? ControlPaint.Light(NormalBackColor, 0.12f) : NormalBackColor;
+                    border = bg;
+                }
                 else
                 {
-                    bool isCustomStatus = NormalBackColor != Theme.ControlBg;
-                    if (isCustomStatus)
-                    {
-                        bg = _isPressed ? NormalBackColor :
-                             _isHovered ? ControlPaint.Light(NormalBackColor, 0.12f) : NormalBackColor;
-                        border = bg;
-                    }
-                    else
-                    {
-                        bg = _isPressed ? PressedBackColor :
-                             _isHovered ? HoverBackColor : NormalBackColor;
-                        border = _isHovered ? Color.FromArgb(78, 78, 78) : NormalBorderColor;
-                    }
+                    bg = _isPressed ? Theme.ControlPressed :
+                         _isHovered ? Theme.ControlHover : Theme.ControlBg;
+                    border = _isHovered ? Theme.CardBorderHover : Theme.ControlBorder;
                 }
 
                 using (var b = new SolidBrush(bg)) g.FillPath(b, path);
                 using (var p = new Pen(border, 1f)) g.DrawPath(p, path);
 
-                // Signature WinUI 3 subtle top edge highlight on standard dark buttons
-                if (Enabled && !IsAccent && !_isPressed && NormalBackColor == Theme.ControlBg)
+                if (Enabled && !IsAccent && !_isPressed && !isCustomStatus)
                 {
                     using (var hp = new Pen(Theme.ControlTopHighlight, 1f))
                         g.DrawLine(hp, rect.X + CornerRadius, rect.Y, rect.Right - CornerRadius, rect.Y);

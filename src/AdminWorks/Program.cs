@@ -6,7 +6,7 @@ namespace AdminWorks
 {
     internal static class Program
     {
-        public const string AppVersion = "7.0";
+        public const string AppVersion = "7.1";
         public const string RepoSlug = "KushagraKarira/AdminWorks";
         public const string ReleasesUrl = "https://github.com/KushagraKarira/AdminWorks/releases";
 
@@ -34,6 +34,8 @@ namespace AdminWorks
 
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
+            AppSettings.Load();
+            Theme.Apply(AppSettings.ThemePreference);
 
             if (!IsAdministrator())
             {

@@ -38,7 +38,7 @@ namespace AdminWorks
             }
             catch { }
 
-            var client = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
+            var client = new HttpClient { Timeout = TimeSpan.FromSeconds(20) };
             client.DefaultRequestHeaders.UserAgent.ParseAdd($"AdminWorks/{Program.AppVersion}");
             return client;
         }
@@ -104,6 +104,7 @@ namespace AdminWorks
 
         public static void SetRegValue(RegistryHive hive, string subKey, string valueName, object value, RegistryValueKind kind)
         {
+            BackupManager.RecordBeforeValueChange(hive, subKey, valueName);
             using (var baseKey = OpenBaseKey(hive))
             using (var key = baseKey.CreateSubKey(subKey, true))
                 key.SetValue(valueName, value, kind);
@@ -113,6 +114,7 @@ namespace AdminWorks
         {
             try
             {
+                BackupManager.RecordBeforeValueChange(hive, subKey, valueName);
                 using (var baseKey = OpenBaseKey(hive))
                 using (var key = baseKey.OpenSubKey(subKey, true))
                     key?.DeleteValue(valueName, false);
@@ -124,13 +126,20 @@ namespace AdminWorks
         {
             try
             {
+                BackupManager.RecordBeforeTreeDelete(hive, subKey);
                 using (var baseKey = OpenBaseKey(hive))
                     baseKey.DeleteSubKeyTree(subKey, false);
             }
             catch { }
         }
 
-        public static int RunProcess(string fileName, string arguments, Action<string> onLine = null, Encoding outputEncoding = null)
+        public static int RunProcess(
+            string fileName,
+            string arguments,
+            Action<string> onLine = null,
+            Encoding outputEncoding = null,
+            CancellationToken cancellationToken = default,
+            Action<Process> onStarted = null)
         {
             var enc = outputEncoding ?? Encoding.UTF8;
             var psi = new ProcessStartInfo
@@ -162,27 +171,37 @@ namespace AdminWorks
                 }
 
                 proc.Start();
+                onStarted?.Invoke(proc);
                 proc.BeginOutputReadLine();
                 proc.BeginErrorReadLine();
+
+                while (!proc.WaitForExit(150))
+                {
+                    if (cancellationToken.IsCancellationRequested)
+                    {
+                        try { if (!proc.HasExited) proc.Kill(); } catch { }
+                        throw new OperationCanceledException(cancellationToken);
+                    }
+                }
                 proc.WaitForExit();
                 return proc.ExitCode;
             }
         }
 
-        public static string RunProcessCapture(string fileName, string arguments, Encoding outputEncoding = null)
+        public static string RunProcessCapture(string fileName, string arguments, Encoding outputEncoding = null, CancellationToken cancellationToken = default)
         {
             var sb = new StringBuilder();
             RunProcess(fileName, arguments, line =>
             {
                 lock (sb) sb.AppendLine(line);
-            }, outputEncoding);
+            }, outputEncoding, cancellationToken);
             return sb.ToString();
         }
 
-        public static int RunPowerShell(string command, Action<string> onLine = null)
+        public static int RunPowerShell(string command, Action<string> onLine = null, CancellationToken cancellationToken = default, Action<Process> onStarted = null)
         {
             string escaped = EscapeDoubleQuotedArg(command);
-            return RunProcess("powershell.exe", $"-NoProfile -NonInteractive -Command \"{escaped}\"", onLine);
+            return RunProcess("powershell.exe", $"-NoProfile -NonInteractive -Command \"{escaped}\"", onLine, Encoding.UTF8, cancellationToken, onStarted);
         }
 
         public static void ShellOpen(string target)
@@ -252,7 +271,6 @@ namespace AdminWorks
 
         public static void SetServiceStartType(string serviceName, string startMode)
         {
-            // startMode: "disabled" | "auto" | "demand"
             RunProcess("sc.exe", $"config \"{serviceName}\" start= {startMode}");
         }
 
@@ -264,17 +282,51 @@ namespace AdminWorks
             catch { return false; }
         }
 
-        public static void ClearDirectoryContents(string dirPath)
+        public static long ClearDirectoryContents(string dirPath)
         {
-            if (!Directory.Exists(dirPath)) return;
+            if (!Directory.Exists(dirPath)) return 0;
+            long reclaimed = 0;
             foreach (string file in Directory.GetFiles(dirPath))
             {
-                try { File.SetAttributes(file, FileAttributes.Normal); File.Delete(file); } catch { }
+                try
+                {
+                    var fi = new FileInfo(file);
+                    long len = fi.Length;
+                    File.SetAttributes(file, FileAttributes.Normal);
+                    fi.Delete();
+                    reclaimed += len;
+                }
+                catch { }
             }
             foreach (string dir in Directory.GetDirectories(dirPath))
             {
-                try { Directory.Delete(dir, true); } catch { }
+                try
+                {
+                    reclaimed += ClearDirectoryContents(dir);
+                    Directory.Delete(dir, false);
+                }
+                catch { }
             }
+            return reclaimed;
+        }
+
+        public static long GetDirectorySizeSafe(string dirPath)
+        {
+            if (!Directory.Exists(dirPath)) return 0;
+            long total = 0;
+            try
+            {
+                foreach (string file in Directory.GetFiles(dirPath))
+                {
+                    try { total += new FileInfo(file).Length; } catch { }
+                }
+                foreach (string dir in Directory.GetDirectories(dirPath))
+                {
+                    total += GetDirectorySizeSafe(dir);
+                }
+            }
+            catch { }
+            return total;
         }
 
         public static void DeleteMatchingFiles(string dirPath, string searchPattern)
@@ -284,6 +336,14 @@ namespace AdminWorks
             {
                 try { File.SetAttributes(file, FileAttributes.Normal); File.Delete(file); } catch { }
             }
+        }
+
+        public static string FormatBytes(long bytes)
+        {
+            if (bytes >= 1024L * 1024 * 1024) return $"{bytes / (1024d * 1024 * 1024):0.00} GB";
+            if (bytes >= 1024L * 1024) return $"{bytes / (1024d * 1024):0.0} MB";
+            if (bytes >= 1024L) return $"{bytes / 1024d:0.0} KB";
+            return $"{bytes} B";
         }
 
         public static List<Dictionary<string, object>> QueryWmi(string query, string scope = @"root\cimv2")
@@ -309,21 +369,17 @@ namespace AdminWorks
             return row.TryGetValue(key, out object v) && v != null ? v.ToString().Trim() : fallback;
         }
 
-        public static DateTime? GetLastBootTime()
-        {
-            try
-            {
-                var rows = QueryWmi("SELECT LastBootUpTime FROM Win32_OperatingSystem");
-                if (rows.Count > 0 && rows[0].TryGetValue("LastBootUpTime", out object raw) && raw != null)
-                    return ManagementDateTimeConverter.ToDateTime(raw.ToString());
-            }
-            catch { }
-            return null;
-        }
-
         public static bool VerifyMicrosoftSignature(string filePath, out string detail)
         {
-            detail = "Unknown";
+            bool valid = VerifyAnyValidSignature(filePath, out bool hasSig, out detail);
+            if (!hasSig || !valid) return false;
+            return detail.IndexOf("Microsoft Corporation", StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
+        public static bool VerifyAnyValidSignature(string filePath, out bool hasSignature, out string detail)
+        {
+            hasSignature = false;
+            detail = "Unsigned";
             var fileInfo = new NativeMethods.WINTRUST_FILE_INFO
             {
                 cbStruct = (uint)Marshal.SizeOf(typeof(NativeMethods.WINTRUST_FILE_INFO)),
@@ -346,6 +402,14 @@ namespace AdminWorks
 
                 Guid action = NativeMethods.WINTRUST_ACTION_GENERIC_VERIFY_V2;
                 int result = NativeMethods.WinVerifyTrust(IntPtr.Zero, ref action, ref data);
+                if (result == unchecked((int)0x800B0100)) // TRUST_E_NOSIGNATURE
+                {
+                    hasSignature = false;
+                    detail = "No signature present";
+                    return false;
+                }
+
+                hasSignature = true;
                 if (result != 0)
                 {
                     detail = $"WinVerifyTrust returned 0x{result:X8}";
@@ -362,7 +426,7 @@ namespace AdminWorks
                         detail = $"Certificate expired or not yet valid ({cert.Subject})";
                         return false;
                     }
-                    return cert.Subject.IndexOf("Microsoft Corporation", StringComparison.OrdinalIgnoreCase) >= 0;
+                    return true;
                 }
             }
             catch (Exception ex)
@@ -386,29 +450,10 @@ namespace AdminWorks
 
             foreach (char ch in json)
             {
-                if (escaped)
-                {
-                    sb.Append(ch);
-                    escaped = false;
-                    continue;
-                }
-                if (ch == '\\' && inQuotes)
-                {
-                    sb.Append(ch);
-                    escaped = true;
-                    continue;
-                }
-                if (ch == '"')
-                {
-                    inQuotes = !inQuotes;
-                    sb.Append(ch);
-                    continue;
-                }
-                if (inQuotes)
-                {
-                    sb.Append(ch);
-                    continue;
-                }
+                if (escaped) { sb.Append(ch); escaped = false; continue; }
+                if (ch == '\\' && inQuotes) { sb.Append(ch); escaped = true; continue; }
+                if (ch == '"') { inQuotes = !inQuotes; sb.Append(ch); continue; }
+                if (inQuotes) { sb.Append(ch); continue; }
 
                 switch (ch)
                 {
